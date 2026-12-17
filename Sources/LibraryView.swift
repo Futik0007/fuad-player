@@ -1,20 +1,48 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum LibraryRoute: Hashable {
+    case folder(String)
+    case detail(String)
+    case list(String) // "continue", "recent", "favorites"
+}
+
+/// Root of the app: Home / Files / Search / Settings tabs (like Infuse).
 struct LibraryView: View {
     @EnvironmentObject private var library: Library
-    @State private var showImporter = false
-    @State private var search = ""
-    @State private var toDelete: VideoItem?
     @StateObject private var updater = Updater()
-    @State private var showUpdateStatus = false
+    @State private var tab = 0
 
-    private var importTypes: [UTType] {
-        var types: [UTType] = [.movie, .video, .audiovisualContent, .mpeg4Movie, .quickTimeMovie, .avi]
-        for ext in Library.videoExtensions.union(Library.subtitleExtensions) {
-            if let t = UTType(filenameExtension: ext) { types.append(t) }
+    var body: some View {
+        TabView(selection: $tab) {
+            HomeView(updater: updater)
+                .tabItem { Label("Home", systemImage: "play.circle") }
+                .tag(0)
+            NavigationStack {
+                FolderView(path: "")
+                    .libraryDestinations()
+            }
+            .tabItem { Label("Files", systemImage: "folder.fill") }
+            .tag(1)
+            SearchView()
+                .tabItem { Label("Search", systemImage: "magnifyingglass") }
+                .tag(2)
+            SettingsView(updater: updater)
+                .tabItem { Label("Settings", systemImage: "gearshape.fill") }
+                .tag(3)
         }
-        return types
+        .tint(.orange)
+        .fullScreenCover(item: $library.nowPlaying) { item in
+            PlayerScreen(item: item, library: library)
+        }
+        .alert(item: Binding(get: { library.message.map(LibraryMessage.init) }, set: { _ in library.message = nil })) { msg in
+            Alert(title: Text(msg.text))
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            library.reload()
+            updater.checkIfDue()
+        }
+        .onAppear { updater.checkIfDue() }
     }
 
     static let versionText: String = {
@@ -25,191 +53,398 @@ struct LibraryView: View {
         return "Fuad Player \(version) (build \(build)) · \(commit)"
     }()
 
+    static var importTypes: [UTType] {
+        var types: [UTType] = [.movie, .video, .audiovisualContent, .mpeg4Movie, .quickTimeMovie, .avi]
+        for ext in Library.videoExtensions.union(Library.subtitleExtensions) {
+            if let t = UTType(filenameExtension: ext) { types.append(t) }
+        }
+        return types
+    }
+}
+
+struct LibraryMessage: Identifiable {
+    let text: String
+    var id: String { text }
+}
+
+extension View {
+    func libraryDestinations() -> some View {
+        navigationDestination(for: LibraryRoute.self) { route in
+            switch route {
+            case let .folder(path): FolderView(path: path)
+            case let .detail(id): VideoDetailView(itemID: id)
+            case let .list(kind): CollectionListView(kind: kind)
+            }
+        }
+    }
+}
+
+// MARK: - Home
+
+struct HomeView: View {
+    @EnvironmentObject private var library: Library
+    @ObservedObject var updater: Updater
+    @State private var showImporter = false
+
     private var isUpdateAvailable: Bool {
         if case .available = updater.state { return true }
         return false
     }
 
-    private var filtered: [VideoItem] {
-        let q = search.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return library.items }
-        return library.items.filter { $0.relativePath.localizedCaseInsensitiveContains(q) }
-    }
-
     var body: some View {
         NavigationStack {
-            List {
-                if showUpdateStatus || isUpdateAvailable {
-                    Section {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    if isUpdateAvailable {
                         UpdateBanner(updater: updater)
+                            .padding()
+                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+                            .padding(.horizontal)
                     }
-                }
-                if search.isEmpty, !library.continueWatching.isEmpty {
-                    Section("Continue watching") {
-                        ForEach(library.continueWatching.prefix(5)) { item in
-                            row(item)
-                        }
-                    }
-                }
-                Section {
                     if library.items.isEmpty {
-                        emptyState
+                        EmptyLibraryView(showImporter: $showImporter).padding(.horizontal)
                     }
-                    ForEach(filtered) { item in
-                        row(item)
+                    if let hero = library.continueWatching.first {
+                        HeroCard(item: hero)
+                            .padding(.horizontal)
                     }
-                } header: {
-                    Text(library.items.isEmpty ? "" : "All videos (\(library.items.count))")
-                } footer: {
-                    Text(Self.versionText)
+                    shelf("Continue Watching", items: Array(library.continueWatching.dropFirst()), route: .list("continue"), wide: true)
+                    favoritesRow
+                    shelf("Favorites", items: library.favoriteItems, route: .list("favorites"), wide: false)
+                    shelf("Recently Added", items: Array(library.recentlyAdded.prefix(20)), route: .list("recent"), wide: false)
+                    foldersRow
+                    Text(LibraryView.versionText)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 24)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 8)
+                        .padding(.bottom, 24)
                 }
+                .padding(.top, 8)
             }
-            .listStyle(.insetGrouped)
-            .navigationTitle("Fuad Player")
-            .searchable(text: $search, prompt: "Search videos")
+            .navigationTitle("Home")
             .refreshable { library.reload() }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Picker("Sort", selection: $library.sort) {
-                            ForEach(LibrarySort.allCases) { Text($0.rawValue).tag($0) }
-                        }
-                        Divider()
-                        Button {
-                            showUpdateStatus = true
-                            Task { await updater.check() }
-                        } label: {
-                            Label("Check for Updates", systemImage: "arrow.down.circle")
-                        }
-                    } label: {
-                        Image(systemName: "arrow.up.arrow.down")
-                    }
-                }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showImporter = true
-                    } label: {
-                        if library.isImporting {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "plus")
-                        }
+                    Button { showImporter = true } label: {
+                        if library.isImporting { ProgressView() } else { Image(systemName: "plus.circle.fill").font(.title3) }
                     }
                     .disabled(library.isImporting)
                 }
             }
-            .fileImporter(isPresented: $showImporter, allowedContentTypes: importTypes, allowsMultipleSelection: true) { result in
-                if case let .success(urls) = result {
-                    library.importFiles(urls)
-                }
+            .fileImporter(isPresented: $showImporter, allowedContentTypes: LibraryView.importTypes, allowsMultipleSelection: true) { result in
+                if case let .success(urls) = result { library.importFiles(urls) }
             }
-            .alert(item: Binding(get: { library.message.map(Message.init) }, set: { _ in library.message = nil })) { msg in
-                Alert(title: Text(msg.text))
-            }
-            .confirmationDialog("Delete this video?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), titleVisibility: .visible) {
-                Button("Delete", role: .destructive) {
-                    if let item = toDelete { library.delete(item) }
-                    toDelete = nil
-                }
-            } message: {
-                Text(toDelete?.title ?? "")
-            }
-        }
-        .fullScreenCover(item: $library.nowPlaying) { item in
-            PlayerScreen(item: item, library: library)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
-            library.reload()
-            updater.checkIfDue()
-        }
-        .onAppear { updater.checkIfDue() }
-    }
-
-    private func row(_ item: VideoItem) -> some View {
-        Button {
-            library.nowPlaying = item
-        } label: {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(LinearGradient(colors: [Color(red: 0.16, green: 0.22, blue: 0.34), Color(red: 0.10, green: 0.12, blue: 0.18)],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Image(systemName: library.progress[item.id]?.isFinished == true ? "checkmark" : "play.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.9))
-                }
-                .frame(width: 64, height: 44)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.title)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                    HStack(spacing: 6) {
-                        Text(item.ext)
-                            .font(.caption2.weight(.bold))
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.2), in: RoundedRectangle(cornerRadius: 4))
-                        Text(item.size.fileSizeText)
-                        if let p = library.progress[item.id], p.position > 10, !p.isFinished {
-                            Text("· \((p.duration - p.position).clockText) left")
-                        }
-                        if !item.folder.isEmpty {
-                            Text("· \(item.folder)").lineLimit(1)
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    if let p = library.progress[item.id], p.position > 10, !p.isFinished {
-                        ProgressView(value: p.fraction)
-                            .tint(.orange)
-                    }
-                }
-            }
-            .padding(.vertical, 2)
-        }
-        .swipeActions(edge: .trailing) {
-            Button(role: .destructive) {
-                toDelete = item
-            } label: {
-                Label("Delete", systemImage: "trash")
-            }
-        }
-        .contextMenu {
-            Button {
-                library.nowPlaying = item
-            } label: { Label("Play", systemImage: "play") }
-            if library.progress[item.id] != nil {
-                Button {
-                    library.resetProgress(for: item)
-                } label: { Label("Play from start next time", systemImage: "backward.end") }
-            }
-            Button {
-                library.markWatched(item)
-            } label: { Label("Mark as watched", systemImage: "checkmark.circle") }
-            Button(role: .destructive) {
-                toDelete = item
-            } label: { Label("Delete", systemImage: "trash") }
+            .libraryDestinations()
         }
     }
 
-    private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("No videos yet").font(.headline)
-            Text("Tap **+** to import videos from Files or iCloud Drive.")
-            Text("Or open the **Files** app → **On My iPhone** → **Fuad Player**, and copy videos (MKV, MP4, …) and .srt subtitles into it. Subtitles with the same name as a video are loaded automatically.")
+    @ViewBuilder
+    private func shelf(_ title: String, items: [VideoItem], route: LibraryRoute, wide: Bool) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(title).font(.title3.weight(.bold))
+                    Spacer()
+                    NavigationLink(value: route) { Text("See All").font(.subheadline.weight(.semibold)) }
+                }
+                .padding(.horizontal)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(items) { item in
+                            PosterCard(item: item, width: wide ? 240 : 170)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+            }
         }
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
-        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private var favoritesRow: some View {
+        if !library.items.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    Button { library.playAll(in: "") } label: {
+                        CategoryTile(title: "Play All", icon: "play.fill", colors: [.orange, .red])
+                    }
+                    Button { library.playAll(in: "", shuffled: true) } label: {
+                        CategoryTile(title: "Shuffle", icon: "shuffle", colors: [.blue, .indigo])
+                    }
+                    NavigationLink(value: LibraryRoute.folder("")) {
+                        CategoryTile(title: "All Files", icon: "folder.fill", colors: [.pink, .purple])
+                    }
+                    NavigationLink(value: LibraryRoute.list("recent")) {
+                        CategoryTile(title: "Library", icon: "film.stack", colors: [.teal, .green])
+                    }
+                }
+                .padding(.horizontal)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var foldersRow: some View {
+        let folders = library.subfolders(of: "")
+        if !folders.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Folders").font(.title3.weight(.bold)).padding(.horizontal)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(folders, id: \.self) { name in
+                            NavigationLink(value: LibraryRoute.folder(name)) {
+                                FolderTile(path: name, width: 150)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+            }
+        }
     }
 }
 
-private struct Message: Identifiable {
-    let text: String
-    var id: String { text }
+private struct CategoryTile: View {
+    let title: String
+    let icon: String
+    let colors: [Color]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: icon).font(.title2.weight(.semibold))
+            Spacer(minLength: 0)
+            Text(title).font(.subheadline.weight(.bold))
+        }
+        .foregroundStyle(.white)
+        .padding(12)
+        .frame(width: 120, height: 76, alignment: .leading)
+        .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+/// Big "resume" card at the top of Home.
+private struct HeroCard: View {
+    let item: VideoItem
+    @EnvironmentObject private var library: Library
+
+    var body: some View {
+        Button { library.play(item) } label: {
+            ZStack(alignment: .bottomLeading) {
+                ThumbnailView(item: item, cornerRadius: 18)
+                LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                HStack(alignment: .bottom) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.title).font(.headline).lineLimit(2)
+                        if let p = library.progress[item.id] {
+                            Text("\((p.duration - p.position).clockText) left").font(.caption).foregroundStyle(.white.opacity(0.75))
+                        }
+                    }
+                    Spacer()
+                    Image(systemName: "play.circle.fill").font(.system(size: 44))
+                }
+                .foregroundStyle(.white)
+                .padding(16)
+            }
+        }
+        .buttonStyle(.plain)
+        .contextMenu { ItemMenu(item: item) }
+    }
+}
+
+/// Thumbnail + title card used on shelves and in grids.
+struct PosterCard: View {
+    let item: VideoItem
+    var width: CGFloat? = nil
+    @EnvironmentObject private var library: Library
+    @ObservedObject private var settings = AppSettings.shared
+
+    var body: some View {
+        NavigationLink(value: LibraryRoute.detail(item.id)) {
+            VStack(alignment: .leading, spacing: 5) {
+                ThumbnailView(item: item)
+                Text(settings.showFilenames ? item.url.lastPathComponent : item.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(width: width)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { ItemMenu(item: item) }
+    }
+
+    private var subtitle: String {
+        var parts: [String] = []
+        if let info = library.mediaInfo[item.id] {
+            if info.duration > 0 { parts.append(info.duration.clockText) }
+            if !info.resolutionLabel.isEmpty { parts.append(info.resolutionLabel) }
+        }
+        if let p = library.progress[item.id], p.position > 10, !p.isFinished {
+            parts.append("\((p.duration - p.position).clockText) left")
+        }
+        if parts.isEmpty { parts = [item.ext, item.size.fileSizeText] }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Long-press menu for a video (Infuse "…" menu).
+struct ItemMenu: View {
+    let item: VideoItem
+    @EnvironmentObject private var library: Library
+
+    var body: some View {
+        Button { library.play(item) } label: {
+            Label(library.progress[item.id].map { $0.position > 10 && !$0.isFinished } == true ? "Resume" : "Play", systemImage: "play.fill")
+        }
+        if library.progress[item.id] != nil {
+            Button {
+                library.resetProgress(for: item)
+                library.play(item)
+            } label: { Label("Play from Beginning", systemImage: "backward.end.fill") }
+        }
+        Button {
+            if library.isWatched(item) { library.markUnwatched(item) } else { library.markWatched(item) }
+        } label: {
+            Label(library.isWatched(item) ? "Mark as Unwatched" : "Mark as Watched", systemImage: library.isWatched(item) ? "eye.slash" : "eye")
+        }
+        if library.progress[item.id].map({ !$0.isFinished }) == true {
+            Button { library.resetProgress(for: item) } label: { Label("Remove from Watching", systemImage: "minus.circle") }
+        }
+        Button { library.toggleFavorite(item) } label: {
+            Label(library.isFavorite(item) ? "Remove from Favorites" : "Add to Favorites", systemImage: library.isFavorite(item) ? "star.slash" : "star")
+        }
+        ShareLink(item: item.url) { Label("Share", systemImage: "square.and.arrow.up") }
+        Button(role: .destructive) { library.delete(item) } label: { Label("Delete", systemImage: "trash") }
+    }
+}
+
+struct EmptyLibraryView: View {
+    @Binding var showImporter: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("No videos yet").font(.title3.weight(.bold))
+            Text("Tap **+** to import videos from Files or iCloud Drive.")
+            Text("Or open the **Files** app → **On My iPhone** → **Fuad Player** and copy videos (MKV, MP4, …) and .srt subtitles into it. Folders are kept; subtitles with the same name as a video load automatically.")
+            Button { showImporter = true } label: {
+                Label("Import Videos", systemImage: "plus").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.top, 6)
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .padding()
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+// MARK: - "See All" lists
+
+struct CollectionListView: View {
+    let kind: String
+    @EnvironmentObject private var library: Library
+
+    private var title: String {
+        switch kind {
+        case "continue": return "Continue Watching"
+        case "favorites": return "Favorites"
+        default: return "Recently Added"
+        }
+    }
+
+    private var items: [VideoItem] {
+        switch kind {
+        case "continue": return library.continueWatching
+        case "favorites": return library.favoriteItems
+        default: return library.recentlyAdded
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VideoGrid(items: items)
+                .padding()
+        }
+        .navigationTitle(title)
+        .overlay {
+            if items.isEmpty {
+                Text("Nothing here yet").foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct VideoGrid: View {
+    let items: [VideoItem]
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 14)], alignment: .leading, spacing: 18) {
+            ForEach(items) { PosterCard(item: $0) }
+        }
+    }
+}
+
+// MARK: - Search
+
+struct SearchView: View {
+    @EnvironmentObject private var library: Library
+    @State private var query = ""
+
+    private var results: [VideoItem] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        return library.items.filter { $0.relativePath.localizedCaseInsensitiveContains(q) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    private var folderResults: [String] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        return Set(library.folders + library.items.map(\.folder)).filter { !$0.isEmpty && ($0 as NSString).lastPathComponent.localizedCaseInsensitiveContains(q) }.sorted()
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if !folderResults.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Folders").font(.headline)
+                            ForEach(folderResults, id: \.self) { path in
+                                NavigationLink(value: LibraryRoute.folder(path)) {
+                                    Label(path, systemImage: "folder.fill").frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                        }
+                    }
+                    if !results.isEmpty {
+                        Text("Videos").font(.headline)
+                        VideoGrid(items: results)
+                    }
+                }
+                .padding()
+            }
+            .overlay {
+                if query.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 40))
+                        Text("Search your videos and folders")
+                    }
+                    .foregroundStyle(.secondary)
+                } else if results.isEmpty, folderResults.isEmpty {
+                    Text("No results for “\(query)”").foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Search")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Movies, shows, folders")
+            .libraryDestinations()
+        }
+    }
 }

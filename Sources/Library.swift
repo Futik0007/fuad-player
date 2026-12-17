@@ -19,6 +19,26 @@ struct VideoItem: Identifiable, Hashable {
     }
 }
 
+/// Technical details captured the first time a file is played.
+struct MediaInfo: Codable, Equatable {
+    var duration: Double
+    var width: Int
+    var height: Int
+    var video: String
+    var audio: String
+    var audioTracks: Int
+    var subtitleTracks: Int
+    var frameRate: Double
+
+    var resolutionLabel: String {
+        if width >= 3800 || height >= 2100 { return "4K" }
+        if width >= 1900 || height >= 1060 { return "1080p" }
+        if width >= 1260 || height >= 700 { return "720p" }
+        if height > 0 { return "\(height)p" }
+        return ""
+    }
+}
+
 struct WatchProgress: Codable, Equatable {
     var position: Double
     var duration: Double
@@ -44,8 +64,13 @@ final class Library: ObservableObject {
     static let subtitleExtensions: Set<String> = ["srt", "ass", "ssa", "vtt", "sub", "sup"]
 
     @Published private(set) var items: [VideoItem] = []
+    @Published private(set) var folders: [String] = []
     @Published private(set) var progress: [String: WatchProgress] = [:]
+    @Published private(set) var favorites: Set<String> = []
+    @Published private(set) var mediaInfo: [String: MediaInfo] = [:]
     @Published var nowPlaying: VideoItem?
+    /// Optional explicit play queue (Play All / Shuffle); otherwise the player uses the video's folder.
+    var queue: [VideoItem]?
     @Published var isImporting = false
     @Published var message: String?
     @Published var sort: LibrarySort = .recent {
@@ -63,6 +88,11 @@ final class Library: ObservableObject {
            let saved = try? JSONDecoder().decode([String: WatchProgress].self, from: data) {
             progress = saved
         }
+        favorites = Set(UserDefaults.standard.stringArray(forKey: "favorites") ?? [])
+        if let data = UserDefaults.standard.data(forKey: "mediaInfo.v1"),
+           let saved = try? JSONDecoder().decode([String: MediaInfo].self, from: data) {
+            mediaInfo = saved
+        }
         // Make the Documents folder show up in the Files app even when it's empty.
         let readme = documents.appendingPathComponent("Put videos here.txt")
         if !FileManager.default.fileExists(atPath: readme.path) {
@@ -78,8 +108,10 @@ final class Library: ObservableObject {
         let root = documents
         Task.detached(priority: .userInitiated) {
             let found = Self.scan(root: root)
+            let dirs = Self.scanFolders(root: root)
             await MainActor.run {
                 self.items = found
+                self.folders = dirs
                 self.applySort()
             }
         }
@@ -107,6 +139,140 @@ final class Library: ObservableObject {
             ))
         }
         return result
+    }
+
+    nonisolated private static func scanFolders(root: URL) -> [String] {
+        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
+            return []
+        }
+        var result: [String] = []
+        let rootPath = root.standardizedFileURL.path
+        for case let url as URL in walker {
+            guard (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { continue }
+            var rel = url.standardizedFileURL.path
+            if rel.hasPrefix(rootPath) { rel.removeFirst(rootPath.count) }
+            if rel.hasPrefix("/") { rel.removeFirst() }
+            if rel == "Inbox" || rel.hasPrefix("Inbox/") || rel.isEmpty { continue }
+            result.append(rel)
+        }
+        return result
+    }
+
+    // MARK: - Folders
+
+    /// Direct subfolders of `path` ("" = root) that exist on disk or contain videos.
+    func subfolders(of path: String) -> [String] {
+        var names = Set<String>()
+        let all = folders + items.map(\.folder).filter { !$0.isEmpty }
+        for folder in all {
+            let rest: String
+            if path.isEmpty {
+                rest = folder
+            } else if folder.hasPrefix(path + "/") {
+                rest = String(folder.dropFirst(path.count + 1))
+            } else {
+                continue
+            }
+            if let first = rest.split(separator: "/").first { names.insert(String(first)) }
+        }
+        return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    func videos(in path: String) -> [VideoItem] {
+        items.filter { $0.folder == path }
+    }
+
+    func videos(under path: String) -> [VideoItem] {
+        path.isEmpty ? items : items.filter { $0.folder == path || $0.folder.hasPrefix(path + "/") }
+    }
+
+    func folderURL(_ path: String) -> URL {
+        path.isEmpty ? documents : documents.appendingPathComponent(path, isDirectory: true)
+    }
+
+    func createFolder(named name: String, in path: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+        guard !clean.isEmpty else { return }
+        try? FileManager.default.createDirectory(at: folderURL(path).appendingPathComponent(clean), withIntermediateDirectories: true)
+        reload()
+    }
+
+    func deleteFolder(_ path: String) {
+        guard !path.isEmpty else { return }
+        for item in videos(under: path) {
+            progress[item.id] = nil
+            favorites.remove(item.id)
+        }
+        persistProgress()
+        persistFavorites()
+        try? FileManager.default.removeItem(at: folderURL(path))
+        reload()
+    }
+
+    func rename(_ item: VideoItem, to newName: String) {
+        let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-")
+        guard !clean.isEmpty, clean != item.title else { return }
+        let target = Library.uniqueURL(for: clean + (item.url.pathExtension.isEmpty ? "" : "." + item.url.pathExtension),
+                                       in: item.url.deletingLastPathComponent())
+        guard (try? FileManager.default.moveItem(at: item.url, to: target)) != nil else {
+            message = "Couldn't rename the file."
+            return
+        }
+        // Move matching subtitles too
+        for sub in externalSubtitles(for: item) where sub.deletingPathExtension().lastPathComponent.hasPrefix(item.title) {
+            let suffix = String(sub.lastPathComponent.dropFirst(item.title.count))
+            try? FileManager.default.moveItem(at: sub, to: sub.deletingLastPathComponent().appendingPathComponent(clean + suffix))
+        }
+        let newID = item.folder.isEmpty ? target.lastPathComponent : item.folder + "/" + target.lastPathComponent
+        if let p = progress.removeValue(forKey: item.id) { progress[newID] = p; persistProgress() }
+        if favorites.remove(item.id) != nil { favorites.insert(newID); persistFavorites() }
+        if let info = mediaInfo.removeValue(forKey: item.id) { mediaInfo[newID] = info; persistMediaInfo() }
+        reload()
+    }
+
+    // MARK: - Favorites
+
+    func isFavorite(_ item: VideoItem) -> Bool { favorites.contains(item.id) }
+
+    func toggleFavorite(_ item: VideoItem) {
+        if favorites.contains(item.id) { favorites.remove(item.id) } else { favorites.insert(item.id) }
+        persistFavorites()
+    }
+
+    private func persistFavorites() {
+        UserDefaults.standard.set(Array(favorites), forKey: "favorites")
+    }
+
+    var favoriteItems: [VideoItem] { items.filter { favorites.contains($0.id) } }
+
+    var recentlyAdded: [VideoItem] { items.sorted { $0.modified > $1.modified } }
+
+    // MARK: - Media info (remembered from playback)
+
+    func saveMediaInfo(_ info: MediaInfo, for item: VideoItem) {
+        guard mediaInfo[item.id] != info else { return }
+        mediaInfo[item.id] = info
+        persistMediaInfo()
+    }
+
+    private func persistMediaInfo() {
+        if let data = try? JSONEncoder().encode(mediaInfo) {
+            UserDefaults.standard.set(data, forKey: "mediaInfo.v1")
+        }
+    }
+
+    // MARK: - Playback entry
+
+    func play(_ item: VideoItem, queue: [VideoItem]? = nil) {
+        self.queue = queue
+        nowPlaying = item
+    }
+
+    func playAll(in path: String, shuffled: Bool = false) {
+        var list = videos(under: path).sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
+        if shuffled { list.shuffle() }
+        guard let first = list.first else { return }
+        play(first, queue: list)
     }
 
     private func applySort() {
@@ -144,6 +310,10 @@ final class Library: ObservableObject {
         persistProgress()
     }
 
+    func isWatched(_ item: VideoItem) -> Bool { progress[item.id]?.isFinished == true }
+
+    func markUnwatched(_ item: VideoItem) { resetProgress(for: item) }
+
     func markWatched(_ item: VideoItem) {
         let d = progress[item.id]?.duration ?? 1
         progress[item.id] = WatchProgress(position: d, duration: d, updated: Date())
@@ -171,10 +341,10 @@ final class Library: ObservableObject {
 
     // MARK: - Import / open / delete
 
-    func importFiles(_ urls: [URL]) {
+    func importFiles(_ urls: [URL], into path: String = "") {
         guard !urls.isEmpty else { return }
         isImporting = true
-        let dest = documents
+        let dest = folderURL(path)
         Task.detached(priority: .userInitiated) {
             var imported: [URL] = []
             var failed = 0
@@ -233,6 +403,8 @@ final class Library: ObservableObject {
         try? FileManager.default.removeItem(at: item.url)
         progress[item.id] = nil
         persistProgress()
+        favorites.remove(item.id)
+        persistFavorites()
         items.removeAll { $0.id == item.id }
     }
 

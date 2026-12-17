@@ -85,7 +85,11 @@ final class PlayerModel: ObservableObject {
         let folderItems = library.items
             .filter { $0.folder == item.folder }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        playlist = folderItems.isEmpty ? [item] : folderItems
+        if let queue = library.queue, queue.contains(item) {
+            playlist = queue
+        } else {
+            playlist = folderItems.isEmpty ? [item] : folderItems
+        }
         externalSubtitleURLs = library.externalSubtitles(for: item)
         let s = AppSettings.shared
         zoomMode = s.defaultZoom
@@ -137,6 +141,7 @@ final class PlayerModel: ObservableObject {
             }
             startThumbnails()
             scheduleHide()
+            rememberMediaInfo(layer.player)
         case .error:
             errorText = "This file couldn't be played."
             isBuffering = false
@@ -593,6 +598,22 @@ final class PlayerModel: ObservableObject {
     }
 
     // MARK: - Info
+
+    private func rememberMediaInfo(_ player: MediaPlayerProtocol) {
+        let video = player.tracks(mediaType: .video).first { $0.isEnabled }
+        let audio = player.tracks(mediaType: .audio)
+        let info = MediaInfo(
+            duration: player.duration,
+            width: Int(player.naturalSize.width),
+            height: Int(player.naturalSize.height),
+            video: video?.description ?? "",
+            audio: (audio.first { $0.isEnabled } ?? audio.first)?.description ?? "",
+            audioTracks: audio.count,
+            subtitleTracks: player.tracks(mediaType: .subtitle).count,
+            frameRate: Double(video?.nominalFrameRate ?? 0)
+        )
+        library?.saveMediaInfo(info, for: item)
+    }
 
     var videoInfo: [(String, String)] {
         var rows: [(String, String)] = []
