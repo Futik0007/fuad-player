@@ -123,7 +123,7 @@ final class PlayerModel: ObservableObject {
     }
 
     private static func makeOptions(startTime: Double, speed: Double) -> KSOptions {
-        let o = KSOptions()
+        let o = SmoothOptions()
         o.startPlayTime = startTime
         o.startPlayRate = Float(speed)
         o.autoSelectEmbedSubtitle = false
@@ -1008,5 +1008,29 @@ struct SubtitleMemory: Codable {
         // Look from the end: "Movie.Name.2020.tr" — the language tag is usually last.
         for token in tokens.reversed() where codes.contains(token) { return normalize(token) }
         return nil
+    }
+}
+
+/// KSPlayer's default A/V sync flushes the whole video queue when video falls behind,
+/// which shows up as jumps at 2× (or on slow frames). This version keeps up smoothly by
+/// skipping single frames, and only flushes when video is far behind.
+final class SmoothOptions: KSOptions {
+    override func videoClockSync(main: KSClock, nextVideoTime: TimeInterval, fps: Double, frameCount: Int) -> (Double, ClockProcessType) {
+        let clock = main.time.seconds + CACurrentMediaTime() - main.lastMediaTime
+        let desire = clock - videoDelay
+        let diff = nextVideoTime - desire
+        let frame = 1 / max(fps, 1)
+        if diff >= frame / 2 {
+            return (diff, .remain)
+        }
+        if diff > -1.5 * frame {
+            return (diff, .next)
+        }
+        if diff < -2.5 {
+            // Really far behind (e.g. after a stall): catch up in one go.
+            return (diff, frameCount > 1 ? .flush : .dropGOPPacket)
+        }
+        // Show this frame and drop the next one: at 2× this displays every other frame, evenly.
+        return (diff, .dropNextFrame)
     }
 }
