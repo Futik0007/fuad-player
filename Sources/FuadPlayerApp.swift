@@ -18,7 +18,7 @@ struct FuadPlayerApp: App {
         // Keep playing / go to Picture in Picture when the app goes to the background.
         KSOptions.canBackgroundPlay = true
         KSOptions.canStartPictureInPictureAutomaticallyFromInline = true
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, policy: .default)
     }
 
     var body: some Scene {

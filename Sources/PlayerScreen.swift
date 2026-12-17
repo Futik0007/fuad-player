@@ -39,12 +39,19 @@ struct PlayerScreen: View {
             }
             .ignoresSafeArea()
 
+            if let frame = model.frozenFrame {
+                Image(uiImage: frame)
+                    .resizable()
+                    .aspectRatio(contentMode: model.zoomMode == .fill ? .fill : .fit)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+
+            // Subtitles stay where they are when the controls appear (like Infuse).
             GeometryReader { geo in
-                SubtitleOverlay(subtitles: model.coordinator.subtitleModel, settings: settings, size: geo.size,
-                                lift: model.controlsVisible && !model.isLocked ? geo.size.height * 0.2 : 0)
+                SubtitleOverlay(subtitles: model.coordinator.subtitleModel, settings: settings, size: geo.size, lift: 0)
             }
             .ignoresSafeArea()
-            .animation(.easeOut(duration: 0.2), value: model.controlsVisible)
 
             GeometryReader { geo in
                 gestureLayer(size: geo.size)
@@ -168,6 +175,12 @@ struct PlayerScreen: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             model.saveProgress()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            model.captureFrozenFrame()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            model.returnedToForeground()
         }
         .onReceive(volume.$level.dropFirst()) { _ in
             guard dragMode != .volume else { return }

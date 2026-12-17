@@ -140,6 +140,7 @@ final class PlayerModel: ObservableObject {
         switch state {
         case .readyToPlay:
             isReady = true
+            Self.disableAutoAirPlay()
             layer.player.allowsExternalPlayback = true
             layer.player.usesExternalPlaybackWhileExternalScreenIsActive = true
             errorText = nil
@@ -219,6 +220,7 @@ final class PlayerModel: ObservableObject {
         let playing = coordinator.state.isPlaying
         if playing != isPlaying {
             isPlaying = playing
+            if playing, frozenFrame != nil { frozenFrame = nil }
             UIApplication.shared.isIdleTimerDisabled = playing
         }
         updateSkipSegment()
@@ -267,6 +269,7 @@ final class PlayerModel: ObservableObject {
         let target = min(max(0, time), max(0, duration - 0.5))
         currentTime = target
         now = target
+        frozenFrame = nil
         coordinator.seek(time: target)
     }
 
@@ -719,6 +722,31 @@ final class PlayerModel: ObservableObject {
     }
 
     // MARK: - AirPlay
+
+    /// KSPlayer sets the "long-form video" route policy, which lets iOS switch to the last AirPlay TV
+    /// on its own. Reset it so AirPlay only starts when the user picks a device.
+    static func disableAutoAirPlay() {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, policy: .default)
+    }
+
+    // Frozen frame shown after returning from the background while paused
+    // (the video layer is flushed by iOS in the background and would stay black).
+    @Published var frozenFrame: UIImage?
+
+    func captureFrozenFrame() {
+        guard !isPlaying, let player else { return }
+        Task {
+            if let cg = await player.thumbnailImageAtCurrentTime() {
+                frozenFrame = UIImage(cgImage: cg)
+            }
+        }
+    }
+
+    func returnedToForeground() {
+        guard !isPlaying, isReady else { return }
+        // Ask the engine to draw the current frame again.
+        coordinator.seek(time: now)
+    }
 
     var canAirPlayVideo: Bool { ["mp4", "m4v", "mov"].contains(item.url.pathExtension.lowercased()) }
 
