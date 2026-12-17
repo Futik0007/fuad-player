@@ -221,7 +221,7 @@ struct VideoRow: View {
             ThumbnailView(item: item, cornerRadius: 8)
                 .frame(width: 112)
             VStack(alignment: .leading, spacing: 4) {
-                Text(settings.showFilenames ? item.url.lastPathComponent : item.title)
+                Text(settings.showFilenames ? item.url.lastPathComponent : item.media.short)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(2)
                 HStack(spacing: 6) {

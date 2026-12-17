@@ -35,7 +35,8 @@ struct VideoDetailView: View {
 
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(item.title).font(.title2.weight(.bold))
+                        Text(item.media.title).font(.title2.weight(.bold))
+                        if let detail = item.media.detail { Text(detail).font(.headline).foregroundStyle(.secondary) }
                         Text(metaLine(item, info: info))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -111,7 +112,7 @@ struct VideoDetailView: View {
                                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                                                             .stroke(sibling == item ? Color.orange : .clear, lineWidth: 2)
                                                     )
-                                                Text("\(index + 1). \(sibling.title)")
+                                                Text("\(index + 1). \(sibling.media.short)")
                                                     .font(.caption.weight(.semibold))
                                                     .lineLimit(2)
                                             }

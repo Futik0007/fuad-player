@@ -295,10 +295,9 @@ final class PlayerModel: ObservableObject {
         }
     }
 
-    private static func skipIcon(forward: Bool, seconds: Int) -> String {
-        let supported = [5, 10, 15, 30, 45, 60, 75, 90]
-        let base = forward ? "goforward" : "gobackward"
-        return supported.contains(seconds) ? "\(base).\(seconds)" : base
+    /// Plain circular arrows like Infuse (the interval is shown when you double-tap).
+    private static func skipIcon(forward: Bool, seconds _: Int) -> String {
+        forward ? "goforward" : "gobackward"
     }
 
     // MARK: - Controls visibility

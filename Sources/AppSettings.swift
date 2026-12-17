@@ -155,10 +155,10 @@ enum SubtitleSize: String, CaseIterable, Identifiable {
     /// Font size as a fraction of the player's height (scales with the screen / rotation).
     var heightFraction: CGFloat {
         switch self {
-        case .small: return 0.045
-        case .medium: return 0.055
-        case .large: return 0.068
-        case .extraLarge: return 0.082
+        case .small: return 0.05
+        case .medium: return 0.062
+        case .large: return 0.075
+        case .extraLarge: return 0.09
         }
     }
 }

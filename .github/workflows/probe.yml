@@ -1,7 +1,0 @@
-name: Probe runner
-on: workflow_dispatch
-jobs:
-  probe:
-    runs-on: macos-26
-    steps:
-      - run: ls -d /Applications/Xcode*.app; sw_vers

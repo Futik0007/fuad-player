@@ -97,8 +97,7 @@ struct QuickMenu: View {
         }
         .frame(width: 310, height: 270)
         .foregroundStyle(.white)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(.white.opacity(0.12), lineWidth: 0.5))
+        .glassPanel(cornerRadius: 24)
     }
 
     private var divider: some View { Divider().overlay(.white.opacity(0.15)) }
@@ -180,7 +179,7 @@ struct EpisodesPanel: View {
                                     .opacity(entry == model.item ? 1 : 0)
                                     .frame(width: 14)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("\(index + 1). \(entry.title)").font(.subheadline.weight(.semibold)).lineLimit(2)
+                                    Text("\(index + 1). \(entry.media.short)").font(.subheadline.weight(.semibold)).lineLimit(2)
                                     Text(entry.size.fileSizeText).font(.caption).foregroundStyle(.white.opacity(0.55))
                                 }
                                 Spacer()
@@ -198,8 +197,7 @@ struct EpisodesPanel: View {
         }
         .foregroundStyle(.white)
         .frame(width: 300, height: 280)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(.white.opacity(0.12), lineWidth: 0.5))
+        .glassPanel(cornerRadius: 24)
     }
 }
 

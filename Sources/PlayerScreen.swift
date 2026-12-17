@@ -71,7 +71,7 @@ struct PlayerScreen: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16).padding(.vertical, 9)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .glassCapsule()
                         .padding(.top, 60)
                     Spacer()
                 }
@@ -107,7 +107,7 @@ struct PlayerScreen: View {
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14).padding(.vertical, 7)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .glassCapsule()
                     .padding(.top, 18)
                     Spacer()
                 }
@@ -388,31 +388,31 @@ private struct PlayerControls: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.85))
                     .padding(.horizontal, 10)
-                    .frame(height: 34)
-                    .background(.ultraThinMaterial.opacity(0.8), in: Capsule())
+                    .frame(height: 40)
+                    .glassCapsule()
             }
             VolumePill(volume: volume, boost: model.volumeBoost)
         }
     }
 
     private func centerControls(compact: Bool) -> some View {
-        HStack(spacing: compact ? 54 : 80) {
+        HStack(spacing: compact ? 30 : 46) {
             Button { model.skipBackward() } label: {
                 Image(systemName: model.backwardIcon)
-                    .font(.system(size: 26, weight: .regular))
-                    .frame(width: 52, height: 52)
+                    .font(.system(size: 28, weight: .light))
+                    .frame(width: 56, height: 56)
                     .contentShape(Rectangle())
             }
             Button { model.togglePlay() } label: {
                 Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 38, weight: .regular))
-                    .frame(width: 64, height: 64)
+                    .font(.system(size: 42, weight: .regular))
+                    .frame(width: 70, height: 70)
                     .contentShape(Rectangle())
             }
             Button { model.skipForward() } label: {
                 Image(systemName: model.forwardIcon)
-                    .font(.system(size: 26, weight: .regular))
-                    .frame(width: 52, height: 52)
+                    .font(.system(size: 28, weight: .light))
+                    .frame(width: 56, height: 56)
                     .contentShape(Rectangle())
             }
         }
@@ -430,18 +430,18 @@ private struct PlayerControls: View {
                             .foregroundStyle(.white.opacity(0.75))
                             .lineLimit(1)
                     }
-                    Text(model.item.title)
-                        .font(.system(size: 20, weight: .semibold))
+                    Text(model.item.media.title)
+                        .font(.system(size: 22, weight: .bold))
                         .lineLimit(1)
                 }
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.3), radius: 4)
                 Spacer(minLength: 12)
                 GlassGroup {
-                    IconButton(icon: "gearshape") { togglePanel(.quickMenu) }
-                    AirPlayButton().frame(width: 40, height: 34)
+                    IconButton(icon: "gearshape.fill") { togglePanel(.quickMenu) }
+                    AirPlayButton().frame(width: 44, height: 40)
                     if model.playlist.count > 1 {
-                        IconButton(icon: "rectangle.stack") { togglePanel(.episodes) }
+                        IconButton(icon: "list.and.film") { togglePanel(.episodes) }
                     }
                 }
             }
@@ -451,9 +451,13 @@ private struct PlayerControls: View {
 
     private var subtitleLine: String? {
         var parts: [String] = []
-        if !model.item.folder.isEmpty { parts.append((model.item.folder as NSString).lastPathComponent) }
-        if model.playlist.count > 1, let i = model.playlist.firstIndex(of: model.item) {
-            parts.append("\(i + 1) of \(model.playlist.count)")
+        if let detail = model.item.media.detail {
+            parts.append(detail)
+        } else {
+            if !model.item.folder.isEmpty { parts.append((model.item.folder as NSString).lastPathComponent) }
+            if model.playlist.count > 1, let i = model.playlist.firstIndex(of: model.item) {
+                parts.append("\(i + 1) of \(model.playlist.count)")
+            }
         }
         if let i = model.currentChapterIndex, model.chapters.count > 1 {
             let title = model.chapters[i].title
@@ -488,7 +492,7 @@ private struct LockedOverlay: View {
                 }
                 .foregroundStyle(.white)
                 .frame(width: 120, height: 72)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .glassPanel(cornerRadius: 20)
             }
             .padding(.bottom, 40)
         }
@@ -661,7 +665,7 @@ private struct UpNextCard: View {
         .foregroundStyle(.white)
         .padding(16)
         .frame(width: 280, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .glassPanel(cornerRadius: 22)
     }
 }
 
@@ -697,7 +701,7 @@ struct SubtitleOverlay: View {
     private func styled(_ text: String) -> some View {
         let fontSize = max(14, min(size.width, size.height) * settings.subSize.heightFraction)
         let base = Text(text)
-            .font(.system(size: fontSize, weight: settings.subBold ? .bold : .semibold, design: settings.subFont.design))
+            .font(.system(size: fontSize, weight: settings.subBold ? .bold : .medium, design: settings.subFont.design))
             .foregroundColor(settings.subColor.color)
             .multilineTextAlignment(.center)
             .lineSpacing(2)
@@ -726,8 +730,7 @@ struct GlassGroup<Content: View>: View {
     var body: some View {
         HStack(spacing: 0) { content }
             .padding(.horizontal, 5)
-            .background(.ultraThinMaterial.opacity(0.85), in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.1), lineWidth: 0.5))
+            .glassCapsule()
     }
 }
 
@@ -737,9 +740,9 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 16, weight: .regular))
+                .font(.system(size: 18, weight: .regular))
                 .foregroundStyle(.white)
-                .frame(width: 40, height: 38)
+                .frame(width: 44, height: 40)
                 .contentShape(Rectangle())
         }
     }
@@ -751,11 +754,10 @@ struct CircleButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 15, weight: .medium))
+                .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.white)
-                .frame(width: 38, height: 38)
-                .background(.ultraThinMaterial.opacity(0.85), in: Circle())
-                .overlay(Circle().stroke(.white.opacity(0.1), lineWidth: 0.5))
+                .frame(width: 40, height: 40)
+                .glassCircle()
         }
     }
 }
@@ -765,21 +767,47 @@ private struct VolumePill: View {
     let boost: Int
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Text("\(Int((volume.level * 100).rounded()))%" + (boost > 0 ? "+" : ""))
-                .font(.footnote.monospacedDigit().weight(.semibold))
-                .frame(minWidth: 40, alignment: .leading)
-            Slider(value: Binding(get: { Double(volume.level) }, set: { SystemVolume.set(Float($0)) }), in: 0 ... 1)
-                .frame(width: 120)
+                .font(.system(size: 16, weight: .medium).monospacedDigit())
+                .frame(minWidth: 44, alignment: .leading)
+            ThinSlider(value: Double(volume.level)) { SystemVolume.set(Float($0)) }
+                .frame(width: 120, height: 30)
             Image(systemName: volume.level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 18)
+                .font(.system(size: 15, weight: .medium))
+                .frame(width: 22)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 14)
-        .frame(height: 38)
-        .background(.ultraThinMaterial.opacity(0.85), in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.1), lineWidth: 0.5))
+        .padding(.horizontal, 16)
+        .frame(height: 40)
+        .glassCapsule()
+    }
+}
+
+/// Infuse-style thin slider: 4 pt track and a small knob.
+struct ThinSlider: View {
+    let value: Double
+    let onChange: (Double) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let x = w * CGFloat(min(1, max(0, value)))
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.25)).frame(height: 4)
+                Capsule().fill(.white).frame(width: x, height: 4)
+                Circle().fill(.white)
+                    .frame(width: 14, height: 14)
+                    .shadow(color: .black.opacity(0.25), radius: 2)
+                    .offset(x: x - 7)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { g in onChange(Double(min(1, max(0, g.location.x / max(w, 1))))) }
+            )
+        }
     }
 }
 
@@ -830,7 +858,7 @@ private struct HUDView: View {
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 20).padding(.vertical, 14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassPanel(cornerRadius: 20)
     }
 }
 

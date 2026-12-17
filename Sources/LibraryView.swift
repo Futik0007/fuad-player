@@ -237,7 +237,7 @@ private struct HeroCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 HStack(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(item.title).font(.headline).lineLimit(2)
+                        Text(item.media.short).font(.headline).lineLimit(2)
                         if let p = library.progress[item.id] {
                             Text("\((p.duration - p.position).clockText) left").font(.caption).foregroundStyle(.white.opacity(0.75))
                         }
@@ -265,7 +265,7 @@ struct PosterCard: View {
         NavigationLink(value: LibraryRoute.detail(item.id)) {
             VStack(alignment: .leading, spacing: 5) {
                 ThumbnailView(item: item)
-                Text(settings.showFilenames ? item.url.lastPathComponent : item.title)
+                Text(settings.showFilenames ? item.url.lastPathComponent : item.media.short)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
