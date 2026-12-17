@@ -18,6 +18,10 @@ struct PlayerScreen: View {
     @State private var seekTarget: Double = 0
     @State private var hud: HUD?
     @State private var pinchBase: CGFloat = 1
+    @State private var suppressTap = false
+    @State private var skipStreak = 0
+    @State private var lastSkipSide = 0
+    @State private var lastSkipTime = Date.distantPast
     @State private var originalBrightness: CGFloat = UIScreen.main.brightness
 
     init(item: VideoItem, library: Library) {
@@ -46,12 +50,33 @@ struct PlayerScreen: View {
             .ignoresSafeArea()
 
             if model.controlsVisible {
-                LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
+                if model.isLocked {
+                    LockedOverlay(model: model).transition(.opacity)
+                } else {
+                    ZStack {
+                        Color.black.opacity(0.28)
+                        LinearGradient(colors: [.black.opacity(0.25), .clear, .clear, .black.opacity(0.35)], startPoint: .top, endPoint: .bottom)
+                    }
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
                     .transition(.opacity)
-                PlayerControls(model: model, volume: volume)
-                    .transition(.opacity)
+                    PlayerControls(model: model, volume: volume)
+                        .transition(.opacity)
+                }
+            }
+
+            if let toast = model.toast {
+                VStack {
+                    Text(toast)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16).padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.top, 60)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
             }
 
             if model.isBuffering, model.errorText == nil, !model.isScrubbing {
@@ -73,6 +98,22 @@ struct PlayerScreen: View {
             }
 
             SkipAndUpNextOverlay(model: model)
+
+            if model.holdBoost {
+                VStack {
+                    HStack(spacing: 6) {
+                        Text("2×").font(.subheadline.weight(.bold))
+                        Image(systemName: "forward.fill").font(.caption.weight(.bold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14).padding(.vertical, 7)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.top, 18)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
             if let hud {
                 HUDView(hud: hud, preview: hud.previewTime.flatMap { model.thumbnail(at: $0) })
@@ -150,7 +191,26 @@ struct PlayerScreen: View {
             .gesture(
                 SpatialTapGesture(count: 2)
                     .onEnded { value in doubleTap(at: value.location, size: size) }
-                    .exclusively(before: SpatialTapGesture(count: 1).onEnded { _ in model.toggleControls() })
+                    .exclusively(before: SpatialTapGesture(count: 1).onEnded { _ in
+                        if suppressTap { suppressTap = false } else { model.toggleControls() }
+                    })
+            )
+            .simultaneousGesture(
+                // Press and hold: play at 2× until released.
+                LongPressGesture(minimumDuration: 0.3, maximumDistance: 25)
+                    .sequenced(before: DragGesture(minimumDistance: 0))
+                    .onChanged { value in
+                        if case .second(true, _) = value, !model.holdBoost, !model.isLocked, dragMode == .none, settings.gestures {
+                            withAnimation(.easeOut(duration: 0.15)) { model.beginHoldBoost() }
+                        }
+                    }
+                    .onEnded { _ in
+                        if model.holdBoost {
+                            suppressTap = true
+                            withAnimation(.easeOut(duration: 0.15)) { model.endHoldBoost() }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { suppressTap = false }
+                        }
+                    }
             )
             .simultaneousGesture(
                 DragGesture(minimumDistance: 18, coordinateSpace: .local)
@@ -165,14 +225,25 @@ struct PlayerScreen: View {
     }
 
     private func doubleTap(at point: CGPoint, size: CGSize) {
-        guard settings.gestures else { return model.toggleControls() }
+        guard settings.gestures, !model.isLocked else { return model.toggleControls() }
         let third = size.width / 3
-        if point.x < third {
+        // Repeated double taps on the same side add up (+10, +20, +30 …) like YouTube.
+        let side = point.x < third ? -1 : (point.x > third * 2 ? 1 : 0)
+        if side != 0, side == lastSkipSide, Date().timeIntervalSince(lastSkipTime) < 1.2 {
+            skipStreak += 1
+        } else {
+            skipStreak = 1
+        }
+        lastSkipSide = side
+        lastSkipTime = Date()
+        if side < 0 {
             model.skipBackward()
-            flash(HUD(icon: model.backwardIcon, title: settings.skipMode == .time ? "−\(settings.backwardSkip) s" : "Previous"))
-        } else if point.x > third * 2 {
+            let total = settings.backwardSkip * skipStreak
+            flash(HUD(icon: model.backwardIcon, title: settings.skipMode == .time ? "−\(total) s" : "Previous"))
+        } else if side > 0 {
             model.skipForward()
-            flash(HUD(icon: model.forwardIcon, title: settings.skipMode == .time ? "+\(settings.forwardSkip) s" : "Next"))
+            let total = settings.forwardSkip * skipStreak
+            flash(HUD(icon: model.forwardIcon, title: settings.skipMode == .time ? "+\(total) s" : "Next"))
         } else {
             model.cycleZoom()
             flash(HUD(icon: model.zoomMode.icon, title: model.zoomMode.rawValue))
@@ -180,14 +251,15 @@ struct PlayerScreen: View {
     }
 
     private func dragChanged(_ value: DragGesture.Value, size: CGSize) {
-        guard settings.gestures, model.panel == nil else { return }
+        guard settings.gestures, model.panel == nil, !model.holdBoost, !model.isLocked else { return }
         if dragMode == .none {
             let dx = value.translation.width, dy = value.translation.height
             if abs(dx) > abs(dy) {
                 guard model.duration > 0 else { dragMode = .ignored; return }
                 dragMode = .seek
-                dragStartValue = model.currentTime
+                dragStartValue = model.now
                 model.isScrubbing = true
+                model.beginScrubbing()
             } else if value.startLocation.x < size.width / 2 {
                 dragMode = .brightness
                 dragStartValue = Double(UIScreen.main.brightness)
@@ -231,7 +303,7 @@ struct PlayerScreen: View {
     }
 
     private func pinchChanged(_ scale: CGFloat) {
-        guard settings.gestures else { return }
+        guard settings.gestures, !model.isLocked else { return }
         if model.zoomMode != .zoom {
             pinchBase = model.zoomMode == .fill ? 1.25 : 1
             model.zoomMode = .zoom
@@ -241,6 +313,7 @@ struct PlayerScreen: View {
     }
 
     private func pinchEnded(_: CGFloat) {
+        guard model.zoomMode == .zoom else { return }
         if model.customZoom < 1.05 {
             model.zoomMode = .fit
             model.customZoom = 1
@@ -260,7 +333,7 @@ struct PlayerScreen: View {
     private func clamp(_ v: Double) -> Double { min(1, max(0, v)) }
 }
 
-// MARK: - Controls overlay
+// MARK: - Controls overlay (Infuse layout: lots of breathing room, thin glyphs)
 
 private struct PlayerControls: View {
     @ObservedObject var model: PlayerModel
@@ -268,78 +341,107 @@ private struct PlayerControls: View {
     @ObservedObject private var settings = AppSettings.shared
 
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            Spacer(minLength: 0)
-            centerControls
-            Spacer(minLength: 0)
-            bottomBar
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .overlay(alignment: .bottomTrailing) {
-            if let panel = model.panel {
-                Group {
-                    switch panel {
-                    case .quickMenu: QuickMenu(model: model)
-                    case .episodes: EpisodesPanel(model: model)
+        GeometryReader { geo in
+            let landscape = geo.size.width > geo.size.height
+            let side: CGFloat = landscape ? 28 : 18
+            VStack(spacing: 0) {
+                topBar
+                Spacer(minLength: 0)
+                centerControls(compact: !landscape)
+                Spacer(minLength: 0)
+                bottomBar
+            }
+            .padding(.horizontal, side)
+            .padding(.top, landscape ? 22 : 8)
+            .padding(.bottom, landscape ? 10 : 6)
+            .overlay(alignment: .bottomTrailing) {
+                if let panel = model.panel {
+                    Group {
+                        switch panel {
+                        case .quickMenu: QuickMenu(model: model)
+                        case .episodes: EpisodesPanel(model: model)
+                        }
                     }
+                    .padding(.trailing, side)
+                    .padding(.bottom, 84)
+                    .transition(.scale(scale: 0.92, anchor: .bottomTrailing).combined(with: .opacity))
                 }
-                .padding(.trailing, 16)
-                .padding(.bottom, 96)
-                .transition(.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
             }
         }
     }
 
     private var topBar: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             CircleButton(icon: "xmark") { model.close() }
             GlassGroup {
                 IconButton(icon: model.zoomMode.icon) { model.cycleZoom() }
                 IconButton(icon: "pip.enter") { model.togglePiP() }
+                IconButton(icon: "lock.open") {
+                    withAnimation(.easeOut(duration: 0.2)) { model.isLocked = true }
+                    model.showToast("Screen locked")
+                    model.scheduleHide()
+                }
             }
-            Spacer()
+            Spacer(minLength: 10)
+            if model.sleepDeadline != nil || model.sleepAtEnd {
+                Label(model.sleepText, systemImage: "moon.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
+                    .background(.ultraThinMaterial.opacity(0.8), in: Capsule())
+            }
             VolumePill(volume: volume, boost: model.volumeBoost)
         }
     }
 
-    private var centerControls: some View {
-        HStack(spacing: 56) {
+    private func centerControls(compact: Bool) -> some View {
+        HStack(spacing: compact ? 54 : 80) {
             Button { model.skipBackward() } label: {
-                Image(systemName: model.backwardIcon).font(.system(size: 30, weight: .medium))
+                Image(systemName: model.backwardIcon)
+                    .font(.system(size: 26, weight: .regular))
+                    .frame(width: 52, height: 52)
+                    .contentShape(Rectangle())
             }
             Button { model.togglePlay() } label: {
                 Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 44, weight: .bold))
+                    .font(.system(size: 38, weight: .regular))
                     .frame(width: 64, height: 64)
+                    .contentShape(Rectangle())
             }
             Button { model.skipForward() } label: {
-                Image(systemName: model.forwardIcon).font(.system(size: 30, weight: .medium))
+                Image(systemName: model.forwardIcon)
+                    .font(.system(size: 26, weight: .regular))
+                    .frame(width: 52, height: 52)
+                    .contentShape(Rectangle())
             }
         }
         .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.4), radius: 4)
+        .shadow(color: .black.opacity(0.35), radius: 6)
     }
 
     private var bottomBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .bottom, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
                     if let sub = subtitleLine {
-                        Text(sub).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+                        Text(sub)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .lineLimit(1)
                     }
                     Text(model.item.title)
-                        .font(.title3.weight(.bold))
+                        .font(.system(size: 20, weight: .semibold))
                         .lineLimit(1)
                 }
                 .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.3), radius: 4)
                 Spacer(minLength: 12)
                 GlassGroup {
-                    IconButton(icon: "gearshape.fill") { togglePanel(.quickMenu) }
-                    AirPlayButton().frame(width: 40, height: 36)
+                    IconButton(icon: "gearshape") { togglePanel(.quickMenu) }
+                    AirPlayButton().frame(width: 40, height: 34)
                     if model.playlist.count > 1 {
-                        IconButton(icon: "list.bullet.rectangle") { togglePanel(.episodes) }
+                        IconButton(icon: "rectangle.stack") { togglePanel(.episodes) }
                     }
                 }
             }
@@ -349,6 +451,7 @@ private struct PlayerControls: View {
 
     private var subtitleLine: String? {
         var parts: [String] = []
+        if !model.item.folder.isEmpty { parts.append((model.item.folder as NSString).lastPathComponent) }
         if model.playlist.count > 1, let i = model.playlist.firstIndex(of: model.item) {
             parts.append("\(i + 1) of \(model.playlist.count)")
         }
@@ -356,7 +459,7 @@ private struct PlayerControls: View {
             let title = model.chapters[i].title
             parts.append(title.isEmpty ? "Chapter \(i + 1)" : title)
         }
-        if !model.item.folder.isEmpty { parts.insert(model.item.folder, at: 0) }
+        if model.speed != 1 { parts.append(String(format: "%gx", model.speed)) }
         return parts.isEmpty ? nil : parts.joined(separator: " • ")
     }
 
@@ -368,48 +471,81 @@ private struct PlayerControls: View {
     }
 }
 
-// MARK: - Scrubber with live preview
+/// Shown instead of the controls while the screen is locked.
+private struct LockedOverlay: View {
+    @ObservedObject var model: PlayerModel
+
+    var body: some View {
+        VStack {
+            Spacer()
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) { model.isLocked = false }
+                model.showControls()
+            } label: {
+                VStack(spacing: 6) {
+                    Image(systemName: "lock.fill").font(.system(size: 22, weight: .semibold))
+                    Text("Tap to unlock").font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .frame(width: 120, height: 72)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            .padding(.bottom, 40)
+        }
+    }
+}
+
+// MARK: - Scrubber with live preview (thin like Infuse; knob only while dragging)
 
 private struct Scrubber: View {
     @ObservedObject var model: PlayerModel
     @State private var dragging = false
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 5) {
             GeometryReader { geo in
                 let width = geo.size.width
                 let shown = model.isScrubbing ? model.scrubTime : model.currentTime
-                let fraction = model.duration > 0 ? CGFloat(shown / model.duration) : 0
+                let fraction = model.duration > 0 ? min(1, CGFloat(shown / model.duration)) : 0
+                let barHeight: CGFloat = dragging ? 7 : 3.5
                 ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.25)).frame(height: dragging ? 8 : 5)
-                    // Chapter ticks
+                    Capsule().fill(.white.opacity(0.28)).frame(height: barHeight)
+                    if let a = model.abStart, model.duration > 0 {
+                        let b = model.abEnd ?? a
+                        Capsule().fill(.orange.opacity(0.7))
+                            .frame(width: max(3, width * CGFloat((b - a) / model.duration)), height: barHeight)
+                            .offset(x: width * CGFloat(a / model.duration))
+                    }
                     ForEach(Array(model.chapters.enumerated()), id: \.offset) { _, chapter in
                         if model.duration > 0, chapter.start > 1 {
-                            Rectangle().fill(.black.opacity(0.6))
-                                .frame(width: 2, height: dragging ? 8 : 5)
+                            Rectangle().fill(.black.opacity(0.55))
+                                .frame(width: 2, height: barHeight)
                                 .offset(x: width * CGFloat(chapter.start / model.duration) - 1)
                         }
                     }
-                    Capsule().fill(.white).frame(width: max(0, width * fraction), height: dragging ? 8 : 5)
-                    Circle().fill(.white).frame(width: dragging ? 20 : 13, height: dragging ? 20 : 13)
-                        .offset(x: width * fraction - (dragging ? 10 : 6.5))
-                        .shadow(radius: 2)
+                    Capsule().fill(.white).frame(width: max(0, width * fraction), height: barHeight)
+                    if dragging {
+                        Circle().fill(.white).frame(width: 18, height: 18)
+                            .offset(x: width * fraction - 9)
+                            .shadow(radius: 2)
+                    }
                 }
-                .frame(height: 24)
+                .frame(height: 26)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
                             if !dragging {
-                                dragging = true
+                                withAnimation(.easeOut(duration: 0.12)) { dragging = true }
                                 model.isScrubbing = true
+                                model.beginScrubbing()
                                 model.showControls(autoHide: false)
                             }
                             let f = min(1, max(0, value.location.x / max(width, 1)))
                             model.scrubTime = Double(f) * model.duration
                         }
                         .onEnded { _ in
-                            dragging = false
+                            withAnimation(.easeOut(duration: 0.12)) { dragging = false }
                             model.seek(to: model.scrubTime)
                             model.isScrubbing = false
                             model.scheduleHide()
@@ -419,19 +555,19 @@ private struct Scrubber: View {
                     if dragging {
                         let x = min(max(width * fraction - 80, 0), max(0, width - 160))
                         ScrubPreview(image: model.thumbnail(at: model.scrubTime), time: model.scrubTime)
-                            .offset(x: x, y: -34)
+                            .offset(x: x, y: -30)
                             .allowsHitTesting(false)
                     }
                 }
             }
-            .frame(height: 24)
+            .frame(height: 26)
             HStack {
                 Text((model.isScrubbing ? model.scrubTime : model.currentTime).clockText)
                 Spacer()
                 Text("−" + max(0, model.duration - (model.isScrubbing ? model.scrubTime : model.currentTime)).clockText)
             }
-            .font(.caption.monospacedDigit().weight(.medium))
-            .foregroundStyle(.white.opacity(0.85))
+            .font(.caption2.monospacedDigit().weight(.medium))
+            .foregroundStyle(.white.opacity(0.7))
         }
     }
 }
@@ -588,10 +724,10 @@ struct SubtitleOverlay: View {
 struct GlassGroup<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
-        HStack(spacing: 2) { content }
-            .padding(.horizontal, 4)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 0.5))
+        HStack(spacing: 0) { content }
+            .padding(.horizontal, 5)
+            .background(.ultraThinMaterial.opacity(0.85), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.1), lineWidth: 0.5))
     }
 }
 
@@ -601,9 +737,9 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 16, weight: .regular))
                 .foregroundStyle(.white)
-                .frame(width: 40, height: 36)
+                .frame(width: 40, height: 38)
                 .contentShape(Rectangle())
         }
     }
@@ -615,11 +751,11 @@ struct CircleButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 16, weight: .bold))
+                .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(.white)
                 .frame(width: 38, height: 38)
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 0.5))
+                .background(.ultraThinMaterial.opacity(0.85), in: Circle())
+                .overlay(Circle().stroke(.white.opacity(0.1), lineWidth: 0.5))
         }
     }
 }
@@ -629,20 +765,21 @@ private struct VolumePill: View {
     let boost: Int
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
+            Text("\(Int((volume.level * 100).rounded()))%" + (boost > 0 ? "+" : ""))
+                .font(.footnote.monospacedDigit().weight(.semibold))
+                .frame(minWidth: 40, alignment: .leading)
+            Slider(value: Binding(get: { Double(volume.level) }, set: { SystemVolume.set(Float($0)) }), in: 0 ... 1)
+                .frame(width: 120)
             Image(systemName: volume.level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
                 .font(.system(size: 13, weight: .semibold))
-            Slider(value: Binding(get: { Double(volume.level) }, set: { SystemVolume.set(Float($0)) }), in: 0 ... 1)
-                .frame(width: 110)
-            Text("\(Int((volume.level * 100).rounded()))%" + (boost > 0 ? " +\(boost)" : ""))
-                .font(.caption.monospacedDigit().weight(.semibold))
-                .frame(minWidth: 38, alignment: .trailing)
+                .frame(width: 18)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .frame(height: 38)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 0.5))
+        .background(.ultraThinMaterial.opacity(0.85), in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.1), lineWidth: 0.5))
     }
 }
 

@@ -92,7 +92,7 @@ final class AppSettings: ObservableObject {
     }
 
     static let skipChoices = [3, 5, 10, 15, 30, 60]
-    static let speedChoices: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+    static let speedChoices: [Double] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
     static let boostChoices = [0, 50, 100, 150, 200, 250, 300]
 
     static let languages: [(code: String, name: String)] = [

@@ -17,7 +17,10 @@ final class PlayerModel: ObservableObject {
     let playlist: [VideoItem]
 
     // Playback state
+    /// Shown in the UI; only refreshed while the controls are on screen (saves power).
     @Published private(set) var currentTime: Double = 0
+    /// Always-current playback position used by the logic.
+    private(set) var now: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var isPlaying = false
     @Published private(set) var isBuffering = true
@@ -40,6 +43,10 @@ final class PlayerModel: ObservableObject {
     @Published var brightness: Double = Double(UIScreen.main.brightness) {
         didSet { UIScreen.main.brightness = CGFloat(brightness) }
     }
+
+    // Press-and-hold 2×
+    @Published private(set) var holdBoost = false
+    private var wasPausedBeforeHold = false
 
     // Sound
     @Published var speed: Double { didSet { coordinator.playbackRate = Float(speed) } }
@@ -161,10 +168,28 @@ final class PlayerModel: ObservableObject {
             return
         }
         saveProgress(markFinished: true)
+        if sleepAtEnd {
+            sleepAtEnd = false
+            sleepDeadline = nil
+            coordinator.playerLayer?.pause()
+            showControls(autoHide: false)
+            return
+        }
+        switch loopMode {
+        case .one:
+            seek(to: 0)
+            coordinator.playerLayer?.play()
+            return
+        case .all:
+            if let next = nextItem { play(next) } else if let first = playlist.first { play(first) }
+            return
+        case .off:
+            break
+        }
         if settings.continuousPlayback, let next = nextItem, !upNextCancelled {
             play(next)
         } else {
-            controlsVisible = true
+            showControls(autoHide: false)
         }
     }
 
@@ -173,13 +198,21 @@ final class PlayerModel: ObservableObject {
     private func tick() {
         guard let player else { return }
         let t = player.currentPlaybackTime
-        if t.isFinite, !isScrubbing { currentTime = max(0, t) }
+        if t.isFinite, !isScrubbing { now = max(0, t) }
+        // Publishing re-renders the player UI, so only do it when something on screen shows it.
+        if controlsVisible, !isScrubbing, abs(currentTime - now) >= 0.2 { currentTime = now }
         let d = player.duration
-        if d.isFinite, d > 0 { duration = d }
-        isPlaying = coordinator.state.isPlaying
+        if d.isFinite, d > 0, abs(d - duration) > 0.5 { duration = d }
+        let playing = coordinator.state.isPlaying
+        if playing != isPlaying {
+            isPlaying = playing
+            UIApplication.shared.isIdleTimerDisabled = playing
+        }
         updateSkipSegment()
         updateUpNext()
-        if Date().timeIntervalSince(lastSaved) > 5 { saveProgress() }
+        checkSleepTimer()
+        checkABRepeat()
+        if Date().timeIntervalSince(lastSaved) > 10 { saveProgress() }
     }
 
     // MARK: - Transport
@@ -197,9 +230,28 @@ final class PlayerModel: ObservableObject {
         }
     }
 
+    func beginHoldBoost() {
+        guard !holdBoost, coordinator.playerLayer != nil else { return }
+        holdBoost = true
+        wasPausedBeforeHold = !coordinator.state.isPlaying
+        coordinator.playbackRate = 2
+        if wasPausedBeforeHold { coordinator.playerLayer?.play() }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        hideWork?.cancel()
+    }
+
+    func endHoldBoost() {
+        guard holdBoost else { return }
+        holdBoost = false
+        coordinator.playbackRate = Float(speed)
+        if wasPausedBeforeHold { coordinator.playerLayer?.pause() }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
     func seek(to time: Double) {
         let target = min(max(0, time), max(0, duration - 0.5))
         currentTime = target
+        now = target
         coordinator.seek(time: target)
     }
 
@@ -209,17 +261,17 @@ final class PlayerModel: ObservableObject {
     private func skip(forward: Bool) {
         switch settings.skipMode {
         case .time:
-            seek(to: currentTime + Double(forward ? settings.forwardSkip : -settings.backwardSkip))
+            seek(to: now + Double(forward ? settings.forwardSkip : -settings.backwardSkip))
         case .chapters:
             if forward {
-                if let next = chapters.first(where: { $0.start > currentTime + 1 }) { seek(to: next.start) } else { seek(to: currentTime + Double(settings.forwardSkip)) }
+                if let next = chapters.first(where: { $0.start > now + 1 }) { seek(to: next.start) } else { seek(to: now + Double(settings.forwardSkip)) }
             } else {
-                let previous = chapters.last { $0.start < currentTime - 3 }
+                let previous = chapters.last { $0.start < now - 3 }
                 seek(to: previous?.start ?? 0)
             }
         case .videos:
             if forward { if let next = nextItem { play(next) } } else {
-                if currentTime > 5 || previousItem == nil { seek(to: 0) } else if let p = previousItem { play(p) }
+                if now > 5 || previousItem == nil { seek(to: 0) } else if let p = previousItem { play(p) }
             }
         }
         scheduleHide()
@@ -250,6 +302,7 @@ final class PlayerModel: ObservableObject {
     // MARK: - Controls visibility
 
     func showControls(autoHide: Bool = true) {
+        currentTime = now
         withAnimation(.easeOut(duration: 0.2)) { controlsVisible = true }
         if autoHide { scheduleHide() } else { hideWork?.cancel() }
     }
@@ -322,17 +375,20 @@ final class PlayerModel: ObservableObject {
 
     var currentAudioTrack: MediaPlayerTrack? { audioTracks.first { $0.isEnabled } }
 
-    func select(audio track: MediaPlayerTrack) {
+    func select(audio track: MediaPlayerTrack, remember: Bool = true) {
         player?.select(track: track)
         trackRevision += 1
+        if remember, let code = track.languageCode, !code.isEmpty {
+            UserDefaults.standard.set(SubtitleMemory.normalize(code), forKey: "lastAudioLanguage")
+        }
     }
 
     private func selectPreferredAudio() {
-        let lang = settings.audioLanguage
+        let lang = UserDefaults.standard.string(forKey: "lastAudioLanguage") ?? settings.audioLanguage
         guard !lang.isEmpty else { return }
         let tracks = audioTracks
         if let match = tracks.first(where: { Self.matches($0.languageCode, $0.name, lang) }), !match.isEnabled {
-            select(audio: match)
+            select(audio: match, remember: false)
         }
     }
 
@@ -357,13 +413,15 @@ final class PlayerModel: ObservableObject {
         return Self.displayName(info)
     }
 
-    func selectSubtitle(id: String?) {
+    /// `remember`: the user picked this, so the next video starts with a matching subtitle.
+    func selectSubtitle(id: String?, remember: Bool = true) {
         let info = subtitleInfos.first { $0.subtitleID == id }
         coordinator.subtitleModel.selectedSubtitleInfo = info
         if let track = info as? MediaPlayerTrack {
             player?.select(track: track)
         }
         trackRevision += 1
+        if remember { SubtitleMemory.save(info) }
     }
 
     static func displayName(_ info: any SubtitleInfo) -> String {
@@ -392,6 +450,14 @@ final class PlayerModel: ObservableObject {
         let infos = subtitleInfos
         trackRevision += 1
         guard coordinator.subtitleModel.selectedSubtitleInfo == nil else { return }
+        // 1) Same kind of subtitle the user chose last time (language / external file / off).
+        if let memory = SubtitleMemory.load() {
+            if memory.off { return }
+            if let match = memory.bestMatch(in: infos) {
+                selectSubtitle(id: match.subtitleID, remember: false)
+                return
+            }
+        }
         let lang = settings.subtitleLanguage
         func language(_ info: any SubtitleInfo) -> String? { (info as? MediaPlayerTrack)?.languageCode }
         var pick: (any SubtitleInfo)?
@@ -407,7 +473,7 @@ final class PlayerModel: ObservableObject {
             if pick == nil { pick = infos.first { !($0 is MediaPlayerTrack) } } // external file next to the video
             if pick == nil { pick = infos.first { !$0.name.localizedCaseInsensitiveContains("forced") } ?? infos.first }
         }
-        if let pick { selectSubtitle(id: pick.subtitleID) }
+        if let pick { selectSubtitle(id: pick.subtitleID, remember: false) }
     }
 
     func addSubtitleFiles(_ urls: [URL]) {
@@ -428,7 +494,7 @@ final class PlayerModel: ObservableObject {
         library.reload()
     }
 
-    private static func matches(_ code: String?, _ name: String, _ lang: String) -> Bool {
+    static func matches(_ code: String?, _ name: String, _ lang: String) -> Bool {
         let lang = lang.lowercased()
         if let code = code?.lowercased(), !code.isEmpty {
             if code == lang || code.hasPrefix(lang) { return true }
@@ -452,7 +518,7 @@ final class PlayerModel: ObservableObject {
 
     private func updateSkipSegment() {
         var segment: SkipSegment?
-        for chapter in chapters where currentTime >= chapter.start && currentTime < chapter.end - 1 {
+        for chapter in chapters where now >= chapter.start && now < chapter.end - 1 {
             let t = chapter.title.lowercased()
             let introWords = ["intro", "opening", "op", "giriş", "jenerik", "recap", "previously"]
             let creditWords = ["credits", "ending", "outro", "ed", "end credits", "kapanış"]
@@ -518,7 +584,7 @@ final class PlayerModel: ObservableObject {
             if upNextCountdown != nil { upNextCountdown = nil }
             return
         }
-        let remaining = duration - currentTime
+        let remaining = duration - now
         let creditsStart = skipSegment?.kind == .credits ? skipSegment?.start : nil
         if remaining <= 20 || creditsStart != nil && remaining <= 120 {
             let value = max(0, Int(remaining.rounded(.down)))
@@ -542,6 +608,9 @@ final class PlayerModel: ObservableObject {
         applyAudioFilters()
         options.videoDelay = -Double(audioDelayMs) / 1000
         currentTime = 0
+        now = 0
+        abStart = nil
+        abEnd = nil
         duration = 0
         isReady = false
         chapters = []
@@ -552,18 +621,23 @@ final class PlayerModel: ObservableObject {
         upNextCancelled = false
         panel = nil
         thumbnailTask?.cancel()
+        thumbnailTask = nil
         showControls()
     }
 
     // MARK: - Live previews
 
-    private func startThumbnails() {
-        guard settings.livePreviews, thumbnails.isEmpty else { return }
-        thumbnailTask?.cancel()
+    /// Live previews are generated lazily: 20 s after playback starts (so opening a video stays fast),
+    /// immediately on the first scrub, and never in Low Power Mode unless the user scrubs.
+    private func startThumbnails(force: Bool = false) {
+        guard settings.livePreviews, thumbnails.isEmpty, thumbnailTask == nil else { return }
+        if !force, ProcessInfo.processInfo.isLowPowerModeEnabled { return }
         let url = item.url
-        thumbnailTask = Task.detached(priority: .utility) { [weak self] in
-            let controller = ThumbnailController(thumbnailCount: 60)
-            let result = (try? await controller.generateThumbnail(for: url, thumbWidth: 192)) ?? []
+        thumbnailTask = Task.detached(priority: .background) { [weak self] in
+            if !force { try? await Task.sleep(nanoseconds: 20_000_000_000) }
+            guard !Task.isCancelled else { return }
+            let controller = ThumbnailController(thumbnailCount: 50)
+            let result = (try? await controller.generateThumbnail(for: url, thumbWidth: 176)) ?? []
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 if self?.item.url == url { self?.thumbnails = result }
@@ -571,11 +645,115 @@ final class PlayerModel: ObservableObject {
         }
     }
 
+    func beginScrubbing() {
+        if thumbnails.isEmpty, thumbnailTask == nil { startThumbnails(force: true) }
+    }
+
     func thumbnail(at time: Double) -> UIImage? {
         guard !thumbnails.isEmpty else { return nil }
         var best = thumbnails[0]
         for t in thumbnails where abs(t.time - time) < abs(best.time - time) { best = t }
         return best.image
+    }
+
+    // MARK: - Lock, sleep timer, loop, A-B repeat, screenshot
+
+    @Published var isLocked = false
+    @Published private(set) var sleepDeadline: Date?
+    @Published private(set) var sleepAtEnd = false
+    @Published var loopMode: LoopMode = .off
+    @Published private(set) var abStart: Double?
+    @Published private(set) var abEnd: Double?
+    @Published var toast: String?
+
+    enum LoopMode: String, CaseIterable, Identifiable {
+        case off = "Off", one = "Repeat Video", all = "Repeat All"
+        var id: String { rawValue }
+        var icon: String {
+            switch self {
+            case .off: return "repeat"
+            case .one: return "repeat.1"
+            case .all: return "repeat"
+            }
+        }
+    }
+
+    static let sleepChoices = [15, 30, 45, 60, 90]
+
+    var sleepText: String {
+        if sleepAtEnd { return "End of Video" }
+        guard let deadline = sleepDeadline else { return "Off" }
+        let left = max(0, deadline.timeIntervalSinceNow)
+        return "\(Int(ceil(left / 60))) min left"
+    }
+
+    func setSleep(minutes: Int?) {
+        sleepAtEnd = false
+        sleepDeadline = minutes.map { Date().addingTimeInterval(Double($0) * 60) }
+        showToast(minutes.map { "Sleep timer: \($0) min" } ?? "Sleep timer off")
+    }
+
+    func setSleepAtEnd() {
+        sleepDeadline = nil
+        sleepAtEnd = true
+        showToast("Stops at the end of this video")
+    }
+
+    private func checkSleepTimer() {
+        guard let deadline = sleepDeadline, Date() >= deadline else { return }
+        sleepDeadline = nil
+        coordinator.playerLayer?.pause()
+        saveProgress()
+        showControls(autoHide: false)
+        showToast("Sleep timer ended")
+    }
+
+    /// A-B repeat: first tap sets A, second sets B, third clears.
+    func cycleABRepeat() {
+        if abStart == nil {
+            abStart = now
+            showToast("A set at \(now.clockText)")
+        } else if abEnd == nil, let a = abStart, now > a + 1 {
+            abEnd = now
+            showToast("Repeating \(a.clockText) – \(now.clockText)")
+            seek(to: a)
+        } else {
+            abStart = nil
+            abEnd = nil
+            showToast("A-B repeat off")
+        }
+    }
+
+    var abText: String {
+        if let a = abStart, let b = abEnd { return "\(a.clockText)–\(b.clockText)" }
+        if let a = abStart { return "A \(a.clockText) · tap for B" }
+        return "Off"
+    }
+
+    private func checkABRepeat() {
+        guard let a = abStart, let b = abEnd, now >= b else { return }
+        seek(to: a)
+    }
+
+    func takeScreenshot() {
+        guard let player else { return }
+        Task {
+            guard let image = await player.thumbnailImageAtCurrentTime() else {
+                showToast("Couldn't capture the frame")
+                return
+            }
+            UIImageWriteToSavedPhotosAlbum(UIImage(cgImage: image), nil, nil, nil)
+            showToast("Screenshot saved to Photos")
+        }
+    }
+
+    func showToast(_ text: String) {
+        withAnimation(.easeOut(duration: 0.2)) { toast = text }
+        let shown = text
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            if self?.toast == shown { withAnimation(.easeOut(duration: 0.3)) { self?.toast = nil } }
+        }
     }
 
     // MARK: - Progress
@@ -627,5 +805,86 @@ final class PlayerModel: ObservableObject {
         rows.append(("File", item.url.lastPathComponent))
         rows.append(("Size", item.size.fileSizeText))
         return rows
+    }
+}
+
+
+/// Remembers the last subtitle the user picked (language, external file or off)
+/// so the next video — in this session or later — starts with the same kind of subtitle.
+struct SubtitleMemory: Codable {
+    var off: Bool
+    var external: Bool
+    var language: String?
+    var name: String
+    var forced: Bool
+
+    private static let key = "lastSubtitleChoice.v1"
+
+    static func save(_ info: (any SubtitleInfo)?) {
+        let memory: SubtitleMemory
+        if let info {
+            let track = info as? MediaPlayerTrack
+            let lang = track?.languageCode.flatMap { $0.isEmpty ? nil : normalize($0) } ?? guessLanguage(info.name)
+            memory = SubtitleMemory(off: false, external: track == nil, language: lang, name: info.name,
+                                    forced: info.name.localizedCaseInsensitiveContains("forced"))
+        } else {
+            memory = SubtitleMemory(off: true, external: false, language: nil, name: "", forced: false)
+        }
+        if let data = try? JSONEncoder().encode(memory) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    static func load() -> SubtitleMemory? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(SubtitleMemory.self, from: data)
+    }
+
+    func bestMatch(in infos: [any SubtitleInfo]) -> (any SubtitleInfo)? {
+        func lang(_ info: any SubtitleInfo) -> String? {
+            if let track = info as? MediaPlayerTrack, let code = track.languageCode, !code.isEmpty { return SubtitleMemory.normalize(code) }
+            return SubtitleMemory.guessLanguage(info.name)
+        }
+        func isForced(_ info: any SubtitleInfo) -> Bool { info.name.localizedCaseInsensitiveContains("forced") }
+        func isExternal(_ info: any SubtitleInfo) -> Bool { !(info is MediaPlayerTrack) }
+
+        let candidates = infos.filter { isForced($0) == forced }
+        if let language {
+            // Same language and same source first, then same language anywhere.
+            if let m = candidates.first(where: { lang($0) == language && isExternal($0) == external }) { return m }
+            if let m = candidates.first(where: { lang($0) == language }) { return m }
+        }
+        // Same track name (e.g. "English SDH").
+        if let m = candidates.first(where: { $0.name == name && !name.isEmpty }) { return m }
+        // External file chosen last time and the language is unknown: take the external file of this video.
+        if external, language == nil, let m = infos.first(where: isExternal) { return m }
+        return nil
+    }
+
+    static func normalize(_ code: String) -> String {
+        let c = code.lowercased()
+        let map: [String: String] = [
+            "tur": "tr", "eng": "en", "aze": "az", "ger": "de", "deu": "de", "rus": "ru", "fre": "fr", "fra": "fr",
+            "spa": "es", "ita": "it", "ara": "ar", "jpn": "ja", "kor": "ko", "por": "pt", "dut": "nl", "nld": "nl",
+            "chi": "zh", "zho": "zh", "per": "fa", "fas": "fa", "pol": "pl", "ukr": "uk", "gre": "el", "ell": "el",
+        ]
+        if let two = map[c] { return two }
+        return c.count > 2 ? String(c.prefix(2)) : c
+    }
+
+    /// Language from a subtitle file name like "Show.S01E01.tr.srt", "… Turkish.srt", "[eng]".
+    static func guessLanguage(_ name: String) -> String? {
+        let lower = name.lowercased()
+        let words: [(String, String)] = [
+            ("turkish", "tr"), ("türkçe", "tr"), ("turkce", "tr"), ("english", "en"), ("azerbaijani", "az"),
+            ("azərbaycan", "az"), ("german", "de"), ("deutsch", "de"), ("russian", "ru"), ("french", "fr"),
+            ("spanish", "es"), ("italian", "it"), ("arabic", "ar"), ("japanese", "ja"), ("korean", "ko"),
+        ]
+        for (word, code) in words where lower.contains(word) { return code }
+        let tokens = lower.split { !$0.isLetter }.map(String.init)
+        let codes = ["tr", "tur", "en", "eng", "az", "aze", "de", "ger", "deu", "ru", "rus", "fr", "fre", "es", "spa", "it", "ita", "ar", "ara"]
+        // Look from the end: "Movie.Name.2020.tr" — the language tag is usually last.
+        for token in tokens.reversed() where codes.contains(token) { return normalize(token) }
+        return nil
     }
 }

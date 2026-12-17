@@ -30,6 +30,7 @@ targets:
         LSApplicationQueriesSchemes: [altstore]
         UIBackgroundModes: [audio]
         UIFileSharingEnabled: true
+        NSPhotoLibraryAddUsageDescription: Fuad Player saves video screenshots to your photo library.
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
         UIStatusBarStyle: UIStatusBarStyleLightContent
@@ -73,7 +74,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.futik0007.fuadplayer
         PRODUCT_NAME: FuadPlayer
-        MARKETING_VERSION: "2.2"
+        MARKETING_VERSION: "2.3"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"

@@ -7,7 +7,7 @@ struct QuickMenu: View {
     @ObservedObject var model: PlayerModel
     @State private var expanded: Section?
 
-    enum Section { case boost, speed, audio, subtitles }
+    enum Section { case boost, speed, audio, subtitles, sleep, loop }
 
     var body: some View {
         let _ = model.trackRevision
@@ -55,6 +55,29 @@ struct QuickMenu: View {
                     }
                 }
                 divider
+                row(.sleep, icon: "moon", title: "Sleep Timer", value: model.sleepText) {
+                    option("Off", selected: model.sleepDeadline == nil && !model.sleepAtEnd) { model.setSleep(minutes: nil) }
+                    ForEach(PlayerModel.sleepChoices, id: \.self) { m in
+                        option("\(m) minutes", selected: false) { model.setSleep(minutes: m) }
+                    }
+                    option("End of Video", selected: model.sleepAtEnd) { model.setSleepAtEnd() }
+                }
+                divider
+                row(.loop, icon: model.loopMode.icon, title: "Repeat", value: model.loopMode.rawValue) {
+                    ForEach(PlayerModel.LoopMode.allCases) { mode in
+                        option(mode.rawValue, selected: model.loopMode == mode) { model.loopMode = mode }
+                    }
+                }
+                divider
+                plainRow(icon: "point.topleft.down.to.point.bottomright.curvepath", title: "A-B Repeat", value: model.abText) {
+                    model.cycleABRepeat()
+                }
+                divider
+                plainRow(icon: "camera", title: "Screenshot", value: nil) {
+                    model.panel = nil
+                    model.takeScreenshot()
+                }
+                divider
                 Button {
                     model.panel = nil
                     model.showAdvanced = true
@@ -72,7 +95,7 @@ struct QuickMenu: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 4)
         }
-        .frame(width: 300, height: 280)
+        .frame(width: 310, height: 270)
         .foregroundStyle(.white)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(.white.opacity(0.12), lineWidth: 0.5))
@@ -106,6 +129,19 @@ struct QuickMenu: View {
             VStack(alignment: .leading, spacing: 0) { options() }
                 .padding(.leading, 34)
                 .padding(.bottom, 6)
+        }
+    }
+
+    private func plainRow(icon: String, title: String, value: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).frame(width: 22)
+                Text(title)
+                Spacer(minLength: 8)
+                if let value { Text(value).foregroundStyle(.white.opacity(0.6)).lineLimit(1).font(.subheadline) }
+            }
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
         }
     }
 
