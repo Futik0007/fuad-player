@@ -56,6 +56,10 @@ jobs:
           cp -R "$APP" Payload/
           zip -qry FuadPlayer.ipa Payload
           ls -lh FuadPlayer.ipa
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          printf '{"version":"%s","build":%s,"commit":"%s"}\n' "$VERSION" "$BUILD" "${GITHUB_SHA::7}" > version.json
+          cat version.json
 
       - uses: actions/upload-artifact@v4
         with:
@@ -67,4 +71,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest FuadPlayer.ipa --title "Fuad Player (latest build)" --notes "Build ${GITHUB_SHA::7}" --latest
+          gh release create latest FuadPlayer.ipa version.json --title "Fuad Player (latest build)" --notes "Build ${GITHUB_SHA::7}" --latest

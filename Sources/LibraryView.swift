@@ -6,6 +6,8 @@ struct LibraryView: View {
     @State private var showImporter = false
     @State private var search = ""
     @State private var toDelete: VideoItem?
+    @StateObject private var updater = Updater()
+    @State private var showUpdateStatus = false
 
     private var importTypes: [UTType] {
         var types: [UTType] = [.movie, .video, .audiovisualContent, .mpeg4Movie, .quickTimeMovie, .avi]
@@ -23,6 +25,11 @@ struct LibraryView: View {
         return "Fuad Player \(version) (build \(build)) · \(commit)"
     }()
 
+    private var isUpdateAvailable: Bool {
+        if case .available = updater.state { return true }
+        return false
+    }
+
     private var filtered: [VideoItem] {
         let q = search.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return library.items }
@@ -32,6 +39,11 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             List {
+                if showUpdateStatus || isUpdateAvailable {
+                    Section {
+                        UpdateBanner(updater: updater)
+                    }
+                }
                 if search.isEmpty, !library.continueWatching.isEmpty {
                     Section("Continue watching") {
                         ForEach(library.continueWatching.prefix(5)) { item in
@@ -65,6 +77,13 @@ struct LibraryView: View {
                     Menu {
                         Picker("Sort", selection: $library.sort) {
                             ForEach(LibrarySort.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        Divider()
+                        Button {
+                            showUpdateStatus = true
+                            Task { await updater.check() }
+                        } label: {
+                            Label("Check for Updates", systemImage: "arrow.down.circle")
                         }
                     } label: {
                         Image(systemName: "arrow.up.arrow.down")
@@ -106,7 +125,9 @@ struct LibraryView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             library.reload()
+            updater.checkIfDue()
         }
+        .onAppear { updater.checkIfDue() }
     }
 
     private func row(_ item: VideoItem) -> some View {
