@@ -120,8 +120,7 @@ struct LibraryView: View {
             }
         }
         .fullScreenCover(item: $library.nowPlaying) { item in
-            PlayerScreen(item: item, startTime: library.startTime(for: item), subtitleURLs: library.externalSubtitles(for: item))
-                .environmentObject(library)
+            PlayerScreen(item: item, library: library)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             library.reload()
