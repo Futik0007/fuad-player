@@ -46,6 +46,7 @@ jobs:
             -derivedDataPath build \
             -clonedSourcePackagesDirPath build/SourcePackages \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} FP_COMMIT=${GITHUB_SHA::7} \
             build 2>&1 | tee build.log | xcpretty || (grep -E "error:|fatal" build.log | head -60; exit 1)
 
       - name: Package IPA

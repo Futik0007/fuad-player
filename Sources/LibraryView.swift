@@ -15,6 +15,14 @@ struct LibraryView: View {
         return types
     }
 
+    static let versionText: String = {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = info["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info["CFBundleVersion"] as? String ?? "?"
+        let commit = info["FPCommit"] as? String ?? ""
+        return "Fuad Player \(version) (build \(build)) · \(commit)"
+    }()
+
     private var filtered: [VideoItem] {
         let q = search.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return library.items }
@@ -31,13 +39,21 @@ struct LibraryView: View {
                         }
                     }
                 }
-                Section(library.items.isEmpty ? "" : "All videos (\(library.items.count))") {
+                Section {
                     if library.items.isEmpty {
                         emptyState
                     }
                     ForEach(filtered) { item in
                         row(item)
                     }
+                } header: {
+                    Text(library.items.isEmpty ? "" : "All videos (\(library.items.count))")
+                } footer: {
+                    Text(Self.versionText)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 24)
                 }
             }
             .listStyle(.insetGrouped)
