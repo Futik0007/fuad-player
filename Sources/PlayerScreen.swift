@@ -39,7 +39,7 @@ struct PlayerScreen: View {
 
             GeometryReader { geo in
                 SubtitleOverlay(subtitles: model.coordinator.subtitleModel, settings: settings, size: geo.size,
-                                lift: model.controlsVisible ? geo.size.height * 0.12 : 0)
+                                lift: model.controlsVisible && !model.isLocked ? geo.size.height * 0.2 : 0)
             }
             .ignoresSafeArea()
             .animation(.easeOut(duration: 0.2), value: model.controlsVisible)

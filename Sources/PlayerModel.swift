@@ -238,6 +238,8 @@ final class PlayerModel: ObservableObject {
         if wasPausedBeforeHold { coordinator.playerLayer?.play() }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         hideWork?.cancel()
+        panel = nil
+        controlsVisible = false
     }
 
     func endHoldBoost() {
@@ -427,23 +429,61 @@ final class PlayerModel: ObservableObject {
     static func displayName(_ info: any SubtitleInfo) -> String {
         if let track = info as? MediaPlayerTrack {
             var parts: [String] = []
-            if let code = track.languageCode, !code.isEmpty {
-                parts.append(Locale.current.localizedString(forLanguageCode: code) ?? code)
-            }
-            if !track.name.isEmpty, !parts.contains(track.name) { parts.append(track.name) }
+            let language = languageName(track.languageCode)
+            if let language { parts.append(language) }
+            let title = track.name.trimmingCharacters(in: .whitespaces)
+            if isInformative(title, language: language) { parts.append(title) }
             return parts.isEmpty ? "Track \(track.trackID)" : parts.joined(separator: " – ")
+        }
+        // External file: "Movie.tr.srt" → "Türkçe (file)"
+        if let code = SubtitleMemory.guessLanguage(info.name), let lang = languageName(code) {
+            return "\(lang) · \(info.name)"
         }
         return info.name
     }
 
+    /// Infuse-style audio track label: "English – Dolby Digital 5.1".
     static func trackName(_ track: MediaPlayerTrack) -> String {
         var parts: [String] = []
-        if let code = track.languageCode, !code.isEmpty {
-            parts.append(Locale.current.localizedString(forLanguageCode: code) ?? code)
+        let language = languageName(track.languageCode)
+        if let language { parts.append(language) }
+        let desc = track.description.lowercased()
+        let tokens = desc.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        let codecs: [(String, String)] = [
+            ("eac3", "Dolby Digital Plus"), ("ac3", "Dolby Digital"), ("truehd", "Dolby TrueHD"), ("dts", "DTS"),
+            ("aac", "AAC"), ("flac", "FLAC"), ("opus", "Opus"), ("vorbis", "Vorbis"), ("mp3", "MP3"),
+            ("mp2", "MP2"), ("alac", "ALAC"), ("pcm", "PCM"),
+        ]
+        var label = ""
+        if let first = tokens.first, let codec = codecs.first(where: { first.hasPrefix($0.0) }) {
+            label = codec.1
+            if codec.0 == "dts", desc.contains("dts-hd ma") || desc.contains("dts-hd") { label = "DTS-HD" }
         }
-        let desc = track.description
-        if !desc.isEmpty { parts.append(desc) }
+        let channelMap: [(String, String)] = [("7.1", "7.1"), ("6.1", "6.1"), ("5.1", "5.1"), ("5.0", "5.0"), ("quad", "4.0"),
+                                              ("2.1", "2.1"), ("stereo", "Stereo"), ("mono", "Mono")]
+        if let ch = channelMap.first(where: { desc.contains($0.0) }) {
+            label += label.isEmpty ? ch.1 : " \(ch.1)"
+        }
+        if !label.isEmpty { parts.append(label) }
+        let title = track.name.trimmingCharacters(in: .whitespaces)
+        if isInformative(title, language: language), !parts.contains(title) { parts.append(title) }
         return parts.isEmpty ? "Track \(track.trackID)" : parts.joined(separator: " – ")
+    }
+
+    private static func languageName(_ code: String?) -> String? {
+        guard let code, !code.isEmpty, code != "und" else { return nil }
+        let two = SubtitleMemory.normalize(code)
+        return Locale.current.localizedString(forLanguageCode: two) ?? Locale.current.localizedString(forLanguageCode: code)
+    }
+
+    /// Hides titles that only repeat the language ("rus", "English").
+    private static func isInformative(_ title: String, language: String?) -> Bool {
+        guard !title.isEmpty else { return false }
+        let t = title.lowercased()
+        if t.count <= 3 { return false }
+        if let language, t == language.lowercased() { return false }
+        if let english = Locale(identifier: "en").localizedString(forLanguageCode: SubtitleMemory.normalize(t)), english.lowercased() == t { return false }
+        return true
     }
 
     private func selectPreferredSubtitle() {
@@ -467,11 +507,20 @@ final class PlayerModel: ObservableObject {
         case .forcedOnly:
             pick = infos.first { $0.name.localizedCaseInsensitiveContains("forced") }
         case .on:
-            if !lang.isEmpty {
-                pick = infos.first { Self.matches(language($0), $0.name, lang) }
+            // External file next to the video wins: the user put it there on purpose.
+            pick = infos.first { !($0 is MediaPlayerTrack) }
+            if pick == nil {
+                var wanted: [String] = []
+                if !lang.isEmpty { wanted.append(lang) }
+                wanted += Locale.preferredLanguages.map { SubtitleMemory.normalize(String($0.prefix(2))) }
+                wanted.append("en")
+                for code in wanted {
+                    if let m = infos.first(where: { Self.matches(language($0), $0.name, code) && !$0.name.localizedCaseInsensitiveContains("forced") }) {
+                        pick = m
+                        break
+                    }
+                }
             }
-            if pick == nil { pick = infos.first { !($0 is MediaPlayerTrack) } } // external file next to the video
-            if pick == nil { pick = infos.first { !$0.name.localizedCaseInsensitiveContains("forced") } ?? infos.first }
         }
         if let pick { selectSubtitle(id: pick.subtitleID, remember: false) }
     }
