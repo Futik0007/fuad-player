@@ -19,6 +19,8 @@ struct PlayerScreen: View {
     @State private var hud: HUD?
     @State private var pinchBase: CGFloat = 1
     @State private var suppressTap = false
+    @State private var volumeFlash = false
+    @State private var volumeFlashWork: DispatchWorkItem?
     @State private var skipStreak = 0
     @State private var lastSkipSide = 0
     @State private var lastSkipTime = Date.distantPast
@@ -99,6 +101,21 @@ struct PlayerScreen: View {
 
             SkipAndUpNextOverlay(model: model)
 
+            // Hardware volume buttons while the controls are hidden: show the volume pill briefly.
+            if volumeFlash, !model.controlsVisible || model.isLocked {
+                VStack {
+                    HStack {
+                        Spacer()
+                        VolumePill(volume: volume, boost: model.volumeBoost)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 28)
+                .padding(.top, 22)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+
             if model.holdBoost {
                 VStack {
                     HStack(spacing: 6) {
@@ -152,6 +169,14 @@ struct PlayerScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             model.saveProgress()
         }
+        .onReceive(volume.$level.dropFirst()) { _ in
+            guard dragMode != .volume else { return }
+            withAnimation(.easeOut(duration: 0.15)) { volumeFlash = true }
+            volumeFlashWork?.cancel()
+            let work = DispatchWorkItem { withAnimation(.easeOut(duration: 0.3)) { volumeFlash = false } }
+            volumeFlashWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
+        }
     }
 
     static let subtitleTypes: [UTType] = {
@@ -174,6 +199,7 @@ struct PlayerScreen: View {
             .onFinish { _, error in
                 model.finished(error: error)
             }
+            .id(model.engineToken)
             .frame(width: frame.width, height: frame.height)
             .scaleEffect(model.zoomMode == .zoom ? model.customZoom : 1)
             .frame(width: size.width, height: size.height)
@@ -762,7 +788,7 @@ struct CircleButton: View {
     }
 }
 
-private struct VolumePill: View {
+struct VolumePill: View {
     @ObservedObject var volume: VolumeObserver
     let boost: Int
 

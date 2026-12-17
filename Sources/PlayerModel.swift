@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import KSPlayer
+import MediaPlayer
 import SwiftUI
 
 /// State and actions of the full-screen player. Wraps KSPlayer's coordinator and adds
@@ -69,6 +70,12 @@ final class PlayerModel: ObservableObject {
     @Published private(set) var thumbnails: [FFThumbnail] = []
     private var thumbnailTask: Task<Void, Never>?
 
+    // AirPlay: KSPlayer's FFmpeg engine can only send sound over AirPlay, so files AVPlayer can open
+    // are switched to the AVPlayer engine while an AirPlay route is active (picture + sound on the TV).
+    @Published private(set) var engineToken = 0
+    @Published private(set) var airPlayActive = false
+    private var routeObserver: NSObjectProtocol?
+
     private var ticker: AnyCancellable?
     private var hideWork: DispatchWorkItem?
     private var lastSaved = Date.distantPast
@@ -106,6 +113,10 @@ final class PlayerModel: ObservableObject {
         KSOptions.canBackgroundPlay = s.backgroundPlayback
         KSOptions.canStartPictureInPictureAutomaticallyFromInline = s.autoPiP
         applyAudioFilters()
+        routeObserver = NotificationCenter.default.addObserver(forName: .MPVolumeViewWirelessRouteActiveDidChange, object: nil, queue: .main) { [weak self] note in
+            let active = (note.object as? MPVolumeView)?.isWirelessRouteActive ?? false
+            Task { @MainActor in self?.wirelessRouteChanged(active) }
+        }
         ticker = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect().sink { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -129,6 +140,8 @@ final class PlayerModel: ObservableObject {
         switch state {
         case .readyToPlay:
             isReady = true
+            layer.player.allowsExternalPlayback = true
+            layer.player.usesExternalPlaybackWhileExternalScreenIsActive = true
             errorText = nil
             duration = layer.player.duration
             naturalSize = layer.player.naturalSize
@@ -651,6 +664,7 @@ final class PlayerModel: ObservableObject {
         saveProgress()
         guard let library else { return }
         item = next
+        KSOptions.firstPlayerType = airPlayActive && canAirPlayVideo ? KSAVPlayer.self : KSMEPlayer.self
         externalSubtitleURLs = library.externalSubtitles(for: next)
         options = Self.makeOptions(startTime: settings.resumePlayback ? library.startTime(for: next) : 0, speed: speed)
         applyAudioFilters()
@@ -702,6 +716,36 @@ final class PlayerModel: ObservableObject {
         var best = thumbnails[0]
         for t in thumbnails where abs(t.time - time) < abs(best.time - time) { best = t }
         return best.image
+    }
+
+    // MARK: - AirPlay
+
+    var canAirPlayVideo: Bool { ["mp4", "m4v", "mov"].contains(item.url.pathExtension.lowercased()) }
+
+    private func wirelessRouteChanged(_ active: Bool) {
+        guard active != airPlayActive else { return }
+        airPlayActive = active
+        let usingAVPlayer = player is KSAVPlayer
+        if active {
+            if canAirPlayVideo {
+                if !usingAVPlayer { switchEngine(to: KSAVPlayer.self) }
+                showToast("AirPlay: picture and sound on the TV")
+            } else {
+                showToast("AirPlay sends only sound for \(item.ext) files. For picture use Screen Mirroring in Control Center.")
+            }
+        } else if usingAVPlayer {
+            switchEngine(to: KSMEPlayer.self)
+        }
+    }
+
+    private func switchEngine(to type: MediaPlayerProtocol.Type) {
+        saveProgress()
+        KSOptions.firstPlayerType = type
+        options = Self.makeOptions(startTime: now, speed: speed)
+        applyAudioFilters()
+        options.videoDelay = -Double(audioDelayMs) / 1000
+        isReady = false
+        engineToken += 1
     }
 
     // MARK: - Lock, sleep timer, loop, A-B repeat, screenshot
@@ -817,6 +861,8 @@ final class PlayerModel: ObservableObject {
 
     func close() {
         saveProgress()
+        KSOptions.firstPlayerType = KSMEPlayer.self
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
         thumbnailTask?.cancel()
         ticker?.cancel()
         hideWork?.cancel()
