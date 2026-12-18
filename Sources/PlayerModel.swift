@@ -193,6 +193,9 @@ final class PlayerModel: ObservableObject {
             if playbackURL == nil { rememberMediaInfo(layer.player) }
             updateExternalDisplay()
             checkAirPlayRoute()
+            if playbackURL != nil {
+                Task { @MainActor [weak self] in await self?.selectCopySubtitle() }
+            }
             Task { @MainActor [weak self] in
                 // KSPlayer fills in its own (empty) info first; overwrite it a moment later.
                 try? await Task.sleep(nanoseconds: 300_000_000)
@@ -711,7 +714,12 @@ final class PlayerModel: ObservableObject {
         playbackURL = nil
         item = next
         KSOptions.firstPlayerType = airPlayActive && canAirPlayVideo ? KSAVPlayer.self : KSMEPlayer.self
-        airPlaySoundOnly = airPlayActive && !canAirPlayVideo
+        if airPlayActive, !canAirPlayVideo {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                self?.startAirPlayCopy()
+            }
+        }
         externalSubtitleURLs = library.externalSubtitles(for: next)
         options = Self.makeOptions(startTime: settings.resumePlayback ? library.startTime(for: next) : 0, speed: speed)
         applyAudioFilters()
@@ -953,7 +961,8 @@ final class PlayerModel: ObservableObject {
                 if !usingAVPlayer { switchEngine(to: KSAVPlayer.self) }
                 showToast("AirPlay: picture and sound on the TV")
             } else {
-                airPlaySoundOnly = true
+                // MKV etc.: make an MP4 copy right away and send picture + sound.
+                startAirPlayCopy()
             }
         } else {
             airPlaySoundOnly = false
@@ -1032,10 +1041,39 @@ final class PlayerModel: ObservableObject {
 
     func cancelAirPlayPicture() {
         cancelAirPlayCopy()
-        airPlaySoundOnly = airPlayActive && !canAirPlayVideo
+        if airPlayActive, !canAirPlayVideo {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                self?.startAirPlayCopy()
+            }
+        }
+    }
+
+    /// Language of the subtitle shown when the AirPlay copy starts (nil = subtitles off).
+    private var airPlaySubtitle: (on: Bool, language: String?) = (false, nil)
+
+    /// The AirPlay copy carries the text subtitles as MP4 text tracks; AVPlayer shows the chosen
+    /// one on the phone and on the TV.
+    private func selectCopySubtitle() async {
+        guard let av = player as? KSAVPlayer, let item = av.player.currentItem,
+              let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
+        guard airPlaySubtitle.on else {
+            item.select(nil, in: group)
+            return
+        }
+        let wanted = airPlaySubtitle.language
+        let pick = group.options.first { option in
+            guard let wanted, let tag = option.extendedLanguageTag ?? option.locale?.identifier else { return false }
+            return SubtitleMemory.normalize(String(tag.prefix(3)).replacingOccurrences(of: "-", with: "")) == wanted
+        } ?? group.options.first
+        item.select(pick, in: group)
     }
 
     private func useAirPlayCopy(_ url: URL) {
+        let selected = coordinator.subtitleModel.selectedSubtitleInfo
+        let language = (selected as? MediaPlayerTrack)?.languageCode.flatMap { $0.isEmpty ? nil : SubtitleMemory.normalize($0) }
+            ?? selected.flatMap { SubtitleMemory.guessLanguage($0.name) }
+        airPlaySubtitle = (selected != nil, language)
         playbackURL = url
         switchEngine(to: KSAVPlayer.self)
         showToast("AirPlay: picture and sound on the TV")

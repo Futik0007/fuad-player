@@ -32,6 +32,12 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         FPCommit: $(FP_COMMIT)
         UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleExternalDisplayNonInteractive:
+              - UISceneConfigurationName: External Display
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).ExternalSceneDelegate
         LSApplicationQueriesSchemes: [altstore]
         UIBackgroundModes: [audio]
         UIFileSharingEnabled: true
@@ -79,7 +85,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.futik0007.fuadplayer
         PRODUCT_NAME: FuadPlayer
-        MARKETING_VERSION: "2.15"
+        MARKETING_VERSION: "2.16"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
