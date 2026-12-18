@@ -401,12 +401,18 @@ private struct PlayerControls: View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height
             let side: CGFloat = landscape ? 28 : 18
-            VStack(spacing: 0) {
-                topBar
-                Spacer(minLength: 0)
+            ZStack {
+                // Play / skip buttons are centred on the whole screen, not between the bars.
                 centerControls(compact: !landscape)
-                Spacer(minLength: 0)
-                bottomBar
+                    .frame(width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
+                           height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom)
+                    .offset(x: (geo.safeAreaInsets.trailing - geo.safeAreaInsets.leading) / 2,
+                            y: (geo.safeAreaInsets.bottom - geo.safeAreaInsets.top) / 2 + (landscape ? -6 : -1))
+                VStack(spacing: 0) {
+                    topBar
+                    Spacer(minLength: 0)
+                    bottomBar
+                }
             }
             .padding(.horizontal, side)
             .padding(.top, landscape ? 22 : 8)

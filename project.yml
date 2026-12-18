@@ -79,7 +79,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.futik0007.fuadplayer
         PRODUCT_NAME: FuadPlayer
-        MARKETING_VERSION: "2.9"
+        MARKETING_VERSION: "2.10"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
