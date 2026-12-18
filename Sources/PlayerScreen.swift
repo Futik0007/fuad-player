@@ -108,6 +108,11 @@ struct PlayerScreen: View {
 
             SkipAndUpNextOverlay(model: model)
 
+            if model.showStats {
+                StatsOverlay(model: model)
+                    .transition(.opacity)
+            }
+
             if let p = model.airPlayProgress {
                 VStack {
                     HStack(spacing: 10) {
@@ -933,9 +938,15 @@ final class VolumeObserver: ObservableObject {
 
     init() {
         try? AVAudioSession.sharedInstance().setActive(true)
-        observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new]) { [weak self] _, change in
-            let value = change.newValue ?? 0
+        observation = Self.observe { [weak self] value in
             Task { @MainActor in self?.level = value }
+        }
+    }
+
+    /// KVO may call back on any thread, so the handler is created outside the main actor.
+    nonisolated private static func observe(_ handler: @escaping @Sendable (Float) -> Void) -> NSKeyValueObservation {
+        AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new]) { _, change in
+            handler(change.newValue ?? 0)
         }
     }
 }
@@ -960,4 +971,38 @@ struct VolumeViewHost: UIViewRepresentable {
     }
 
     func updateUIView(_: MPVolumeView, context _: Context) {}
+}
+
+
+// MARK: - Playback info overlay
+
+private struct StatsOverlay: View {
+    @ObservedObject var model: PlayerModel
+
+    var body: some View {
+        VStack {
+            HStack {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let rows = model.statsLines
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(rows.indices, id: \.self) { i in
+                            HStack(alignment: .top, spacing: 8) {
+                                Text(rows[i].0).foregroundStyle(.white.opacity(0.6)).frame(width: 92, alignment: .leading)
+                                Text(rows[i].1).foregroundStyle(.white).lineLimit(2)
+                            }
+                        }
+                    }
+                    .font(.caption2.monospaced())
+                    .padding(12)
+                    .frame(maxWidth: 360, alignment: .leading)
+                    .glassPanel(cornerRadius: 16)
+                }
+                Spacer()
+            }
+            Spacer()
+        }
+        .padding(.leading, 28)
+        .padding(.top, 74)
+        .allowsHitTesting(false)
+    }
 }

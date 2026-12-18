@@ -54,6 +54,10 @@ final class PlayerModel: ObservableObject {
     // Sound
     @Published var speed: Double { didSet { coordinator.playbackRate = Float(speed) } }
     @Published var volumeBoost: Int { didSet { applyAudioFilters() } }
+    @Published var nightMode: Bool = false {
+        didSet { applyAudioFilters(); settings.nightMode = nightMode }
+    }
+    @Published var showStats = false
     @Published var audioDelayMs: Int = 0 { didSet { options.videoDelay = -Double(audioDelayMs) / 1000 } }
 
     // Subtitles
@@ -117,6 +121,7 @@ final class PlayerModel: ObservableObject {
         zoomMode = s.defaultZoom
         speed = s.defaultSpeed
         volumeBoost = s.defaultVolumeBoost
+        nightMode = s.nightMode
         options = Self.makeOptions(startTime: s.resumePlayback ? library.startTime(for: item) : 0, speed: s.defaultSpeed)
         KSOptions.canBackgroundPlay = s.backgroundPlayback
         KSOptions.canStartPictureInPictureAutomaticallyFromInline = s.autoPiP
@@ -161,7 +166,7 @@ final class PlayerModel: ObservableObject {
             selectPreferredAudio()
             // External subtitles next to the file; embedded ones are added ~1 s later by KSPlayer.
             if !externalSubtitleURLs.isEmpty {
-                coordinator.subtitleModel.addSubtitle(dataSouce: URLSubtitleDataSouce(urls: externalSubtitleURLs))
+                coordinator.subtitleModel.addSubtitle(dataSouce: URLSubtitleDataSouce(urls: externalSubtitleURLs.map(SubtitleFiles.utf8Version)))
             }
             coordinator.subtitleModel.subtitleDelay = Double(subtitleDelayMs) / 1000
             Task { @MainActor [weak self] in
@@ -171,6 +176,11 @@ final class PlayerModel: ObservableObject {
             startThumbnails()
             scheduleHide()
             if playbackURL == nil { rememberMediaInfo(layer.player) }
+            Task { @MainActor [weak self] in
+                // KSPlayer fills in its own (empty) info first; overwrite it a moment later.
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                self?.updateNowPlaying(full: true)
+            }
         case .error:
             errorText = "This file couldn't be played."
             isBuffering = false
@@ -228,6 +238,7 @@ final class PlayerModel: ObservableObject {
         let playing = coordinator.state.isPlaying
         if playing != isPlaying {
             isPlaying = playing
+            updateNowPlaying(full: false)
             if playing, frozenFrame != nil { frozenFrame = nil }
             UIApplication.shared.isIdleTimerDisabled = playing
         }
@@ -419,7 +430,11 @@ final class PlayerModel: ObservableObject {
     }
 
     private func applyAudioFilters() {
-        var filters = options.audioFilters.filter { !$0.hasPrefix("volume=") }
+        var filters = options.audioFilters.filter { !$0.hasPrefix("volume=") && !$0.hasPrefix("acompressor") }
+        if nightMode {
+            // Night mode: quiet the explosions, keep dialogue (dynamic range compression).
+            filters.append("acompressor=threshold=0.08:ratio=4:attack=10:release=150:makeup=2.5")
+        }
         if volumeBoost > 0 {
             filters.append("volume=\(String(format: "%.2f", 1 + Double(volumeBoost) / 100))")
         }
@@ -561,7 +576,7 @@ final class PlayerModel: ObservableObject {
         }
         guard !copied.isEmpty else { return }
         externalSubtitleURLs.append(contentsOf: copied)
-        let source = URLSubtitleDataSouce(urls: copied)
+        let source = URLSubtitleDataSouce(urls: copied.map(SubtitleFiles.utf8Version))
         coordinator.subtitleModel.addSubtitle(dataSouce: source)
         if let first = source.infos.first { selectSubtitle(id: first.subtitleID) }
         library.reload()
@@ -736,6 +751,75 @@ final class PlayerModel: ObservableObject {
         var best = thumbnails[0]
         for t in thumbnails where abs(t.time - time) < abs(best.time - time) { best = t }
         return best.image
+    }
+
+    // MARK: - Lock screen / Control Center
+
+    func updateNowPlaying(full: Bool) {
+        guard let player else { return }
+        let center = MPNowPlayingInfoCenter.default()
+        var info = center.nowPlayingInfo ?? [:]
+        if full {
+            let media = item.media
+            info[MPMediaItemPropertyTitle] = media.detail.map { "\(media.title) · \($0)" } ?? media.title
+            info[MPMediaItemPropertyAlbumTitle] = item.folder.isEmpty ? "Fuad Player" : (item.folder as NSString).lastPathComponent
+            info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.video.rawValue
+            if let image = ThumbnailCache.shared.image(for: item) {
+                info[MPMediaItemPropertyArtwork] = Self.artwork(image)
+            }
+            registerRemoteCommands()
+        }
+        info[MPMediaItemPropertyPlaybackDuration] = player.duration
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = now
+        info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? speed : 0
+        center.nowPlayingInfo = info
+    }
+
+    /// Built outside the main actor: iOS calls the artwork handler on a background thread.
+    nonisolated private static func artwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    }
+
+    private func registerRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        center.skipForwardCommand.preferredIntervals = [NSNumber(value: settings.forwardSkip)]
+        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: settings.backwardSkip)]
+        center.nextTrackCommand.removeTarget(nil)
+        center.previousTrackCommand.removeTarget(nil)
+        center.nextTrackCommand.isEnabled = nextItem != nil
+        center.previousTrackCommand.isEnabled = previousItem != nil
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            guard let self, let next = self.nextItem else { return .noSuchContent }
+            self.play(next)
+            return .success
+        }
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            guard let self, let previous = self.previousItem else { return .noSuchContent }
+            self.play(previous)
+            return .success
+        }
+    }
+
+    // MARK: - Playback info (stats overlay)
+
+    var statsLines: [(String, String)] {
+        guard let player else { return [] }
+        var rows: [(String, String)] = []
+        rows.append(("Engine", player is KSAVPlayer ? "AVPlayer" : "FFmpeg · \(options.hardwareDecode ? "hardware decode" : "software")"))
+        if let video = player.tracks(mediaType: .video).first(where: { $0.isEnabled }) {
+            rows.append(("Video", video.description))
+        }
+        if naturalSize != .zero { rows.append(("Size", "\(Int(naturalSize.width))×\(Int(naturalSize.height))")) }
+        if let audio = currentAudioTrack { rows.append(("Audio", Self.trackName(audio))) }
+        if let info = player.dynamicInfo {
+            rows.append(("Display", String(format: "%.1f fps", info.displayFPS)))
+            if info.videoBitrate > 0 { rows.append(("Video bitrate", "\(info.videoBitrate / 1000) kbps")) }
+            if info.audioBitrate > 0 { rows.append(("Audio bitrate", "\(info.audioBitrate / 1000) kbps")) }
+            rows.append(("A/V sync", String(format: "%+.0f ms", info.audioVideoSyncDiff * 1000)))
+            rows.append(("Dropped", "\(info.droppedVideoFrameCount) frames"))
+        }
+        rows.append(("Speed", String(format: "%gx", Double(coordinator.playbackRate))))
+        return rows
     }
 
     // MARK: - AirPlay

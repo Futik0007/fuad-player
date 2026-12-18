@@ -126,10 +126,7 @@ struct HomeView: View {
             .refreshable { library.reload() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showImporter = true } label: {
-                        if library.isImporting { ProgressView() } else { Image(systemName: "plus.circle.fill").font(.title3) }
-                    }
-                    .disabled(library.isImporting)
+                    ImportMenu(showFileImporter: $showImporter)
                 }
             }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: LibraryView.importTypes, allowsMultipleSelection: true) { result in

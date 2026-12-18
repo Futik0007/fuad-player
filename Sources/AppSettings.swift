@@ -38,6 +38,7 @@ final class AppSettings: ObservableObject {
     @Published var livePreviews: Bool { didSet { save(livePreviews, "livePreviews") } }
     @Published var defaultZoom: ZoomMode { didSet { save(defaultZoom.rawValue, "defaultZoom") } }
     @Published var defaultVolumeBoost: Int { didSet { save(defaultVolumeBoost, "defaultVolumeBoost") } }
+    @Published var nightMode: Bool { didSet { save(nightMode, "nightMode") } }
 
     // Language preferences ("" = automatic)
     @Published var audioLanguage: String { didSet { save(audioLanguage, "audioLanguage") } }
@@ -74,6 +75,7 @@ final class AppSettings: ObservableObject {
         livePreviews = d.object(forKey: "livePreviews") as? Bool ?? true
         defaultZoom = ZoomMode(rawValue: d.string(forKey: "defaultZoom") ?? "") ?? .fit
         defaultVolumeBoost = d.object(forKey: "defaultVolumeBoost") as? Int ?? 0
+        nightMode = d.object(forKey: "nightMode") as? Bool ?? false
         audioLanguage = d.string(forKey: "audioLanguage") ?? ""
         subtitleLanguage = d.string(forKey: "subtitleLanguage") ?? ""
         subFont = SubtitleFont(rawValue: d.string(forKey: "subFont") ?? "") ?? .standard

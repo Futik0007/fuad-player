@@ -172,8 +172,9 @@ private struct AudioSettings: View {
                 Picker("Volume Boost", selection: $s.defaultVolumeBoost) {
                     ForEach(AppSettings.boostChoices, id: \.self) { Text($0 == 0 ? "Disabled" : "+\($0)%").tag($0) }
                 }
+                Toggle("Night Mode", isOn: $s.nightMode)
             } footer: {
-                Text("Volume Boost amplifies quiet files. It can also be changed during playback from the gear menu.")
+                Text("Volume Boost amplifies quiet files. Night Mode softens loud scenes so dialogue stays clear. Both can also be changed during playback from the gear menu.")
             }
         }
         .navigationTitle("Audio")

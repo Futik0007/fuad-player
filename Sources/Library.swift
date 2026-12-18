@@ -100,6 +100,36 @@ final class Library: ObservableObject {
                 .write(to: readme, atomically: true, encoding: .utf8)
         }
         reload()
+        startWatching()
+    }
+
+    // MARK: - Watching the Documents folder (new files copied via the Files app appear by themselves)
+
+    private var watchers: [DispatchSourceFileSystemObject] = []
+    private var reloadWork: DispatchWorkItem?
+
+    private func startWatching() {
+        watchers.forEach { $0.cancel() }
+        watchers = []
+        var dirs = [documents]
+        dirs += folders.prefix(40).map { documents.appendingPathComponent($0, isDirectory: true) }
+        for dir in dirs {
+            let fd = Darwin.open(dir.path, O_EVTONLY)
+            guard fd >= 0 else { continue }
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+            source.setEventHandler { [weak self] in Task { @MainActor in self?.scheduleReload() } }
+            source.setCancelHandler { Darwin.close(fd) }
+            source.resume()
+            watchers.append(source)
+        }
+    }
+
+    private func scheduleReload() {
+        reloadWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in Task { @MainActor in self?.reload() } }
+        reloadWork = work
+        // Files are often still being copied: wait until things settle.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
     // MARK: - Scanning
@@ -110,9 +140,11 @@ final class Library: ObservableObject {
             let found = Self.scan(root: root)
             let dirs = Self.scanFolders(root: root)
             await MainActor.run {
+                let foldersChanged = self.folders != dirs
                 self.items = found
                 self.folders = dirs
                 self.applySort()
+                if foldersChanged || self.watchers.isEmpty { self.startWatching() }
             }
         }
     }
@@ -283,14 +315,31 @@ final class Library: ObservableObject {
         }
     }
 
+    /// In-progress videos plus "up next": the following episode of a folder whose last
+    /// watched episode was finished (like Infuse's Up Next).
     var continueWatching: [VideoItem] {
-        items
-            .filter { item in
-                guard let p = progress[item.id] else { return false }
-                return p.position > 10 && !p.isFinished
-            }
-            .sorted { (progress[$0.id]?.updated ?? .distantPast) > (progress[$1.id]?.updated ?? .distantPast) }
+        var entries: [(VideoItem, Date)] = []
+        for item in items {
+            if let p = progress[item.id], p.position > 10, !p.isFinished { entries.append((item, p.updated)) }
+        }
+        var byFolder: [String: [VideoItem]] = [:]
+        for item in items { byFolder[item.folder, default: []].append(item) }
+        for (_, list) in byFolder where list.count > 1 {
+            let sorted = list.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            // Most recently finished episode in this folder
+            guard let last = sorted.compactMap({ i -> (Int, Date)? in
+                guard let idx = sorted.firstIndex(of: i), let p = progress[i.id], p.isFinished else { return nil }
+                return (idx, p.updated)
+            }).max(by: { $0.1 < $1.1 }) else { continue }
+            let nextIndex = last.0 + 1
+            guard nextIndex < sorted.count else { continue }
+            let next = sorted[nextIndex]
+            if progress[next.id] == nil { entries.append((next, last.1)) }
+        }
+        return entries.sorted { $0.1 > $1.1 }.map(\.0)
     }
+
+    func isUpNext(_ item: VideoItem) -> Bool { progress[item.id] == nil }
 
     // MARK: - Progress
 
@@ -392,8 +441,13 @@ final class Library: ObservableObject {
         reload()
         if Self.videoExtensions.contains(final.pathExtension.lowercased()) {
             let values = try? final.resourceValues(forKeys: [.fileSizeKey])
-            nowPlaying = VideoItem(url: final, relativePath: final.lastPathComponent,
-                                   size: Int64(values?.fileSize ?? 0), modified: Date())
+            var rel = final.standardizedFileURL.path
+            let root = documents.standardizedFileURL.path
+            if rel.hasPrefix(root) { rel.removeFirst(root.count) }
+            if rel.hasPrefix("/") { rel.removeFirst() }
+            if rel.isEmpty { rel = final.lastPathComponent }
+            nowPlaying = items.first { $0.relativePath == rel } ?? VideoItem(url: final, relativePath: rel,
+                                                                             size: Int64(values?.fileSize ?? 0), modified: Date())
         } else {
             message = "Added \(final.lastPathComponent)."
         }

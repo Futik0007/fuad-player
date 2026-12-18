@@ -55,7 +55,13 @@ struct QuickMenu: View {
                     }
                 }
                 divider
-                row(.sleep, icon: "moon", title: "Sleep Timer", value: model.sleepText) {
+                plainRow(icon: model.nightMode ? "moon.stars.fill" : "moon.stars", title: "Night Mode",
+                         value: model.nightMode ? "On" : "Off") {
+                    model.nightMode.toggle()
+                    model.showToast(model.nightMode ? "Night Mode on: loud scenes are softened" : "Night Mode off")
+                }
+                divider
+                row(.sleep, icon: "moon.zzz", title: "Sleep Timer", value: model.sleepText) {
                     option("Off", selected: model.sleepDeadline == nil && !model.sleepAtEnd) { model.setSleep(minutes: nil) }
                     ForEach(PlayerModel.sleepChoices, id: \.self) { m in
                         option("\(m) minutes", selected: false) { model.setSleep(minutes: m) }
@@ -76,6 +82,11 @@ struct QuickMenu: View {
                 plainRow(icon: "camera", title: "Screenshot", value: nil) {
                     model.panel = nil
                     model.takeScreenshot()
+                }
+                divider
+                plainRow(icon: "info.circle", title: "Playback Info", value: model.showStats ? "On" : "Off") {
+                    model.showStats.toggle()
+                    model.panel = nil
                 }
                 divider
                 Button {
