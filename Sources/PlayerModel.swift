@@ -877,17 +877,34 @@ final class PlayerModel: ObservableObject {
 
     // MARK: - Screen Mirroring (external display)
 
-    /// Moves the video view to the TV while mirroring, and back to the phone afterwards.
+    /// The FFmpeg engine draws into layers inside its view; during mirroring those layers are moved
+    /// to the TV window and put back afterwards (the SwiftUI-owned view itself never moves).
+    private var movedViews: [UIView] = []
+    private weak var movedHost: UIView?
+
+    /// Moves the picture to the TV while mirroring, and back to the phone afterwards.
     func updateExternalDisplay() {
         let display = ExternalDisplay.shared
-        guard let layer = coordinator.playerLayer, let video = layer.player.view else { return }
-        if display.isConnected, let root = display.root {
+        guard let host = coordinator.playerLayer?.player.view else { return }
+        if movedHost != nil, movedHost !== host {
+            // Engine changed: the old layers belong to a view that's gone.
+            movedViews.forEach { $0.removeFromSuperview() }
+            movedViews = []
+            movedHost = nil
+        }
+        // AVPlayer (MP4 / AirPlay copy) sends the picture to the TV by itself.
+        if display.isConnected, let root = display.root, !(player is KSAVPlayer) {
             if airPlayActive { wirelessRouteChanged(false) } // mirroring replaces the AirPlay copy
-            if video.superview !== root {
-                video.removeFromSuperview()
-                video.frame = root.bounds
-                video.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                root.insertSubview(video, at: 0)
+            if movedViews.isEmpty {
+                movedViews = host.subviews
+                movedHost = host
+                for view in movedViews.reversed() {
+                    view.removeFromSuperview()
+                    view.translatesAutoresizingMaskIntoConstraints = true
+                    view.frame = root.bounds
+                    view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                    root.insertSubview(view, at: 0)
+                }
             }
             display.setOverlay(AnyView(ExternalSubtitles(subtitles: coordinator.subtitleModel)))
             display.bringOverlayToFront()
@@ -897,24 +914,28 @@ final class PlayerModel: ObservableObject {
                 showToast("Playing on the TV")
             }
         } else {
-            if video.superview !== layer {
-                video.removeFromSuperview()
-                video.frame = layer.bounds
-                video.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                layer.insertSubview(video, at: 0)
-            }
+            restoreVideoViews()
             display.setOverlay(nil)
             display.show(false)
             onExternalDisplay = false
         }
     }
 
-    private func releaseExternalDisplay() {
-        if let layer = coordinator.playerLayer, let video = layer.player.view, video.superview !== layer {
-            video.removeFromSuperview()
-            video.frame = layer.bounds
-            layer.insertSubview(video, at: 0)
+    private func restoreVideoViews() {
+        guard let host = movedHost else {
+            movedViews = []
+            return
         }
+        for view in movedViews {
+            view.removeFromSuperview()
+            host.addSubview(view) // MetalPlayView pins its subviews with constraints again
+        }
+        movedViews = []
+        movedHost = nil
+    }
+
+    private func releaseExternalDisplay() {
+        restoreVideoViews()
         ExternalDisplay.shared.setOverlay(nil)
         ExternalDisplay.shared.show(false)
         onExternalDisplay = false
