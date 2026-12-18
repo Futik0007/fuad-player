@@ -23,9 +23,7 @@ final class PlayerModel: ObservableObject {
     /// Always-current playback position used by the logic.
     private(set) var now: Double = 0
     @Published private(set) var duration: Double = 0
-    @Published private(set) var isPlaying = false {
-        didSet { if isPlaying, frozenFrame != nil { frozenFrame = nil } }
-    }
+    @Published private(set) var isPlaying = false
     @Published private(set) var isBuffering = true
     @Published private(set) var errorText: String?
     @Published private(set) var isReady = false
@@ -52,7 +50,12 @@ final class PlayerModel: ObservableObject {
     private var wasPausedBeforeHold = false
 
     // Sound
-    @Published var speed: Double { didSet { coordinator.playbackRate = Float(speed) } }
+    @Published var speed: Double {
+        didSet {
+            coordinator.playbackRate = Float(speed)
+            (options as? SmoothOptions)?.fastMode = speed > 1.2
+        }
+    }
     @Published var volumeBoost: Int { didSet { applyAudioFilters() } }
     @Published var nightMode: Bool = false {
         didSet { applyAudioFilters(); settings.nightMode = nightMode }
@@ -137,6 +140,7 @@ final class PlayerModel: ObservableObject {
 
     private static func makeOptions(startTime: Double, speed: Double) -> KSOptions {
         let o = SmoothOptions()
+        o.fastMode = speed > 1.2
         o.startPlayTime = startTime
         o.startPlayRate = Float(speed)
         o.autoSelectEmbedSubtitle = false
@@ -239,7 +243,6 @@ final class PlayerModel: ObservableObject {
         if playing != isPlaying {
             isPlaying = playing
             updateNowPlaying(full: false)
-            if playing, frozenFrame != nil { frozenFrame = nil }
             UIApplication.shared.isIdleTimerDisabled = playing
         }
         updateSkipSegment()
@@ -269,6 +272,7 @@ final class PlayerModel: ObservableObject {
         holdBoost = true
         wasPausedBeforeHold = !coordinator.state.isPlaying
         coordinator.playbackRate = 2
+        (options as? SmoothOptions)?.fastMode = true
         if wasPausedBeforeHold { coordinator.playerLayer?.play() }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         hideWork?.cancel()
@@ -280,6 +284,7 @@ final class PlayerModel: ObservableObject {
         guard holdBoost else { return }
         holdBoost = false
         coordinator.playbackRate = Float(speed)
+        (options as? SmoothOptions)?.fastMode = speed > 1.2
         if wasPausedBeforeHold { coordinator.playerLayer?.pause() }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
@@ -288,7 +293,6 @@ final class PlayerModel: ObservableObject {
         let target = min(max(0, time), max(0, duration - 0.5))
         currentTime = target
         now = target
-        frozenFrame = nil
         // Keep the current state: seeking while paused stays paused (like Infuse).
         coordinator.playerLayer?.seek(time: target, autoPlay: coordinator.state.isPlaying) { _ in }
     }
@@ -830,28 +834,30 @@ final class PlayerModel: ObservableObject {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, policy: .default)
     }
 
-    // Frozen frame shown after returning from the background while paused
-    // (the video layer is flushed by iOS in the background and would stay black).
-    @Published var frozenFrame: UIImage?
-
-    func captureFrozenFrame() {
-        guard !isPlaying, let player else { return }
-        Task {
-            if let cg = await player.thumbnailImageAtCurrentTime() {
-                frozenFrame = UIImage(cgImage: cg)
-            }
+    /// iOS throws away the video layer's picture while the app is in the background, and a paused
+    /// player never sends a new frame, so the screen came back black. Put the last decoded frame back
+    /// directly on the layer: no seek, no overlay, nothing visibly changes.
+    func redrawPausedFrame() {
+        guard !isPlaying, isReady,
+              let me = player as? KSMEPlayer,
+              let view = me.videoOutput as? MetalPlayView,
+              let buffer = view.pixelBuffer?.cvPixelBuffer
+        else { return }
+        let layer = view.displayLayer
+        if layer.status == .failed || layer.requiresFlushToResumeDecoding { layer.flush() }
+        var format: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescriptionOut: &format)
+        guard let format else { return }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescription: format,
+                                                 sampleTiming: &timing, sampleBufferOut: &sample)
+        guard let sample else { return }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary],
+           let first = attachments.first {
+            first[kCMSampleAttachmentKey_DisplayImmediately] = true
         }
-    }
-
-    func returnedToForeground() {
-        guard !isPlaying, isReady else { return }
-        // Ask the engine to draw the current frame again, without starting playback.
-        coordinator.playerLayer?.seek(time: now, autoPlay: false) { [weak self] _ in
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 400_000_000)
-                self?.frozenFrame = nil
-            }
-        }
+        layer.enqueue(sample)
     }
 
     var canAirPlayVideo: Bool { ["mp4", "m4v", "mov"].contains(item.url.pathExtension.lowercased()) }
@@ -1201,6 +1207,9 @@ struct SubtitleMemory: Codable {
 /// which shows up as jumps at 2× (or on slow frames). This version keeps up smoothly by
 /// skipping single frames, and only flushes when video is far behind.
 final class SmoothOptions: KSOptions {
+    /// Playing faster than ~1.2×: drop frames on an even pattern (show one, skip one at 2×).
+    var fastMode = false
+
     override func videoClockSync(main: KSClock, nextVideoTime: TimeInterval, fps: Double, frameCount: Int) -> (Double, ClockProcessType) {
         let clock = main.time.seconds + CACurrentMediaTime() - main.lastMediaTime
         let desire = clock - videoDelay
@@ -1209,7 +1218,9 @@ final class SmoothOptions: KSOptions {
         if diff >= frame / 2 {
             return (diff, .remain)
         }
-        if diff > -1.5 * frame {
+        // At normal speed allow a little jitter; when playing fast, skip as soon as we're half a frame late
+        // so 2× shows every other frame evenly instead of an uneven show-show-skip pattern (judder).
+        if diff > (fastMode ? -0.5 : -1.5) * frame {
             return (diff, .next)
         }
         if diff < -2.5 {
