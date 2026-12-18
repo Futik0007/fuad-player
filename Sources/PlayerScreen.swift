@@ -39,11 +39,21 @@ struct PlayerScreen: View {
             }
             .ignoresSafeArea()
 
-            // Subtitles stay where they are when the controls appear (like Infuse).
-            GeometryReader { geo in
-                SubtitleOverlay(subtitles: model.coordinator.subtitleModel, settings: settings, size: geo.size, lift: 0)
+            if model.onExternalDisplay {
+                // The picture is on the TV; the phone keeps the controls.
+                VStack(spacing: 10) {
+                    Image(systemName: "tv").font(.system(size: 44, weight: .light))
+                    Text("Playing on TV").font(.headline)
+                }
+                .foregroundStyle(.white.opacity(0.7))
+                .allowsHitTesting(false)
+            } else {
+                // Subtitles stay where they are when the controls appear (like Infuse).
+                GeometryReader { geo in
+                    SubtitleOverlay(subtitles: model.coordinator.subtitleModel, settings: settings, size: geo.size, lift: 0)
+                }
+                .ignoresSafeArea()
             }
-            .ignoresSafeArea()
 
             GeometryReader { geo in
                 gestureLayer(size: geo.size)

@@ -90,6 +90,8 @@ final class PlayerModel: ObservableObject {
 
     var currentURL: URL { playbackURL ?? item.url }
     private var routeObserver: NSObjectProtocol?
+    private var externalObserver: AnyCancellable?
+    @Published private(set) var onExternalDisplay = false
 
     private var ticker: AnyCancellable?
     private var hideWork: DispatchWorkItem?
@@ -129,9 +131,12 @@ final class PlayerModel: ObservableObject {
         KSOptions.canBackgroundPlay = s.backgroundPlayback
         KSOptions.canStartPictureInPictureAutomaticallyFromInline = s.autoPiP
         applyAudioFilters()
-        routeObserver = NotificationCenter.default.addObserver(forName: .MPVolumeViewWirelessRouteActiveDidChange, object: nil, queue: .main) { [weak self] note in
-            let active = (note.object as? MPVolumeView)?.isWirelessRouteActive ?? false
-            Task { @MainActor in self?.wirelessRouteChanged(active) }
+        // AirPlay detection: the audio route says whether sound goes to an AirPlay device.
+        routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.checkAirPlayRoute() }
+        }
+        externalObserver = ExternalDisplay.shared.$isConnected.dropFirst().sink { [weak self] _ in
+            Task { @MainActor in self?.updateExternalDisplay() }
         }
         ticker = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect().sink { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -180,6 +185,8 @@ final class PlayerModel: ObservableObject {
             startThumbnails()
             scheduleHide()
             if playbackURL == nil { rememberMediaInfo(layer.player) }
+            updateExternalDisplay()
+            checkAirPlayRoute()
             Task { @MainActor [weak self] in
                 // KSPlayer fills in its own (empty) info first; overwrite it a moment later.
                 try? await Task.sleep(nanoseconds: 300_000_000)
@@ -860,6 +867,59 @@ final class PlayerModel: ObservableObject {
         layer.enqueue(sample)
     }
 
+    /// Called on audio route changes and when a video becomes ready.
+    func checkAirPlayRoute() {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        let airPlay = outputs.contains { $0.portType == .airPlay }
+        // Screen Mirroring also routes the sound over AirPlay, but there the picture is already on the TV.
+        wirelessRouteChanged(airPlay && !ExternalDisplay.shared.isConnected)
+    }
+
+    // MARK: - Screen Mirroring (external display)
+
+    /// Moves the video view to the TV while mirroring, and back to the phone afterwards.
+    func updateExternalDisplay() {
+        let display = ExternalDisplay.shared
+        guard let layer = coordinator.playerLayer, let video = layer.player.view else { return }
+        if display.isConnected, let root = display.root {
+            if airPlayActive { wirelessRouteChanged(false) } // mirroring replaces the AirPlay copy
+            if video.superview !== root {
+                video.removeFromSuperview()
+                video.frame = root.bounds
+                video.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                root.insertSubview(video, at: 0)
+            }
+            display.setOverlay(AnyView(ExternalSubtitles(subtitles: coordinator.subtitleModel)))
+            display.bringOverlayToFront()
+            display.show(true)
+            if !onExternalDisplay {
+                onExternalDisplay = true
+                showToast("Playing on the TV")
+            }
+        } else {
+            if video.superview !== layer {
+                video.removeFromSuperview()
+                video.frame = layer.bounds
+                video.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                layer.insertSubview(video, at: 0)
+            }
+            display.setOverlay(nil)
+            display.show(false)
+            onExternalDisplay = false
+        }
+    }
+
+    private func releaseExternalDisplay() {
+        if let layer = coordinator.playerLayer, let video = layer.player.view, video.superview !== layer {
+            video.removeFromSuperview()
+            video.frame = layer.bounds
+            layer.insertSubview(video, at: 0)
+        }
+        ExternalDisplay.shared.setOverlay(nil)
+        ExternalDisplay.shared.show(false)
+        onExternalDisplay = false
+    }
+
     var canAirPlayVideo: Bool { ["mp4", "m4v", "mov"].contains(item.url.pathExtension.lowercased()) }
 
     private func wirelessRouteChanged(_ active: Bool) {
@@ -1076,6 +1136,8 @@ final class PlayerModel: ObservableObject {
     }
 
     func close() {
+        releaseExternalDisplay()
+        externalObserver?.cancel()
         cancelAirPlayCopy()
         // The AirPlay copy can be several GB: don't keep it around.
         try? FileManager.default.removeItem(at: Self.airPlayFolder)

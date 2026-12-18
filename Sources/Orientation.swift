@@ -9,6 +9,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_: UIApplication, supportedInterfaceOrientationsFor _: UIWindow?) -> UIInterfaceOrientationMask {
         AppDelegate.orientationMask
     }
+
+    /// Screen Mirroring: give the TV its own scene (see ExternalDisplay).
+    func application(_: UIApplication, configurationForConnecting session: UISceneSession,
+                     options _: UIScene.ConnectionOptions) -> UISceneConfiguration
+    {
+        if session.role == .windowExternalDisplayNonInteractive {
+            let config = UISceneConfiguration(name: "External Display", sessionRole: session.role)
+            config.delegateClass = ExternalSceneDelegate.self
+            return config
+        }
+        return UISceneConfiguration(name: nil, sessionRole: session.role)
+    }
 }
 
 enum Orientation {
