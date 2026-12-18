@@ -401,22 +401,21 @@ private struct PlayerControls: View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height
             let side: CGFloat = landscape ? 28 : 18
-            ZStack {
-                // Play / skip buttons are centred on the whole screen, not between the bars.
-                centerControls(compact: !landscape)
-                    .frame(width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
-                           height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom)
-                    .offset(x: (geo.safeAreaInsets.trailing - geo.safeAreaInsets.leading) / 2,
-                            y: (geo.safeAreaInsets.bottom - geo.safeAreaInsets.top) / 2 + (landscape ? -6 : -1))
-                VStack(spacing: 0) {
-                    topBar
-                    Spacer(minLength: 0)
-                    bottomBar
-                }
+            VStack(spacing: 0) {
+                topBar
+                Spacer(minLength: 0)
+                bottomBar
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.horizontal, side)
             .padding(.top, landscape ? 22 : 8)
             .padding(.bottom, landscape ? 10 : 6)
+            // Play / skip buttons centred on the whole screen (an overlay doesn't change the layout).
+            .overlay {
+                centerControls(compact: !landscape)
+                    .offset(x: (geo.safeAreaInsets.trailing - geo.safeAreaInsets.leading) / 2,
+                            y: (geo.safeAreaInsets.bottom - geo.safeAreaInsets.top) / 2)
+            }
             .overlay(alignment: .bottomTrailing) {
                 if let panel = model.panel {
                     Group {
