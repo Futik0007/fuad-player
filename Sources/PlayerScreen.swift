@@ -115,21 +115,12 @@ struct PlayerScreen: View {
                     .transition(.opacity)
             }
 
-            if let p = model.airPlayProgress {
+            if model.airPlayProgress != nil || model.airPlaySoundOnly {
                 VStack {
-                    HStack(spacing: 10) {
-                        Image(systemName: "airplayvideo")
-                        Text("Preparing AirPlay… \(Int(p * 100))%")
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                        ProgressView(value: p).frame(width: 80).tint(.white)
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .glassCapsule()
-                    .padding(.top, 70)
+                    AirPlayPill(model: model)
+                        .padding(.top, 70)
                     Spacer()
                 }
-                .allowsHitTesting(false)
                 .transition(.opacity)
             }
 
@@ -234,7 +225,6 @@ struct PlayerScreen: View {
             .onFinish { _, error in
                 model.finished(error: error)
             }
-            .id(model.engineToken)
             .frame(width: frame.width, height: frame.height)
             .scaleEffect(model.zoomMode == .zoom ? model.customZoom : 1)
             .frame(width: size.width, height: size.height)
@@ -1003,5 +993,38 @@ private struct StatsOverlay: View {
         .padding(.leading, 28)
         .padding(.top, 74)
         .allowsHitTesting(false)
+    }
+}
+
+
+// MARK: - AirPlay pill (MKV: sound only until the user asks for the picture)
+
+private struct AirPlayPill: View {
+    @ObservedObject var model: PlayerModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "airplayvideo")
+            if let p = model.airPlayProgress {
+                Text("Preparing AirPlay… \(Int(p * 100))%")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                ProgressView(value: p).frame(width: 70).tint(.white)
+                Button { model.cancelAirPlayPicture() } label: {
+                    Image(systemName: "xmark.circle.fill").font(.title3)
+                }
+            } else {
+                Text("AirPlay: sound only").font(.subheadline.weight(.semibold))
+                Button { model.sendPictureToAirPlay() } label: {
+                    Text("Send Picture")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(.white, in: Capsule())
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .glassCapsule()
     }
 }

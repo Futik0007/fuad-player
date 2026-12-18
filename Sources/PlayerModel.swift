@@ -86,6 +86,9 @@ final class PlayerModel: ObservableObject {
     /// While AirPlay is active for an MKV, playback uses an MP4 copy made by `Remuxer`.
     @Published private(set) var playbackURL: URL?
     @Published private(set) var airPlayProgress: Double?
+    /// AirPlay is active for a file AVPlayer can't open: sound goes to the device, picture stays here
+    /// until the user taps "Send Picture" (the device may be a speaker or a Mac, not a TV).
+    @Published private(set) var airPlaySoundOnly = false
     private var remuxTask: Task<Void, Never>?
 
     var currentURL: URL { playbackURL ?? item.url }
@@ -159,6 +162,9 @@ final class PlayerModel: ObservableObject {
     // MARK: - Lifecycle callbacks from KSVideoPlayer
 
     func stateChanged(_ layer: KSPlayerLayer, _ state: KSPlayerState) {
+        // KSPlayer forces AVPlayer for every new URL once an AirPlay route was seen, and AVPlayer can't
+        // open MKV, so the next video stayed black. The engine is chosen here instead.
+        NotificationCenter.default.removeObserver(layer, name: .MPVolumeViewWirelessRouteActiveDidChange, object: nil)
         switch state {
         case .readyToPlay:
             isReady = true
@@ -705,12 +711,7 @@ final class PlayerModel: ObservableObject {
         playbackURL = nil
         item = next
         KSOptions.firstPlayerType = airPlayActive && canAirPlayVideo ? KSAVPlayer.self : KSMEPlayer.self
-        if airPlayActive, !canAirPlayVideo {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                self?.startAirPlayCopy()
-            }
-        }
+        airPlaySoundOnly = airPlayActive && !canAirPlayVideo
         externalSubtitleURLs = library.externalSubtitles(for: next)
         options = Self.makeOptions(startTime: settings.resumePlayback ? library.startTime(for: next) : 0, speed: speed)
         applyAudioFilters()
@@ -952,9 +953,10 @@ final class PlayerModel: ObservableObject {
                 if !usingAVPlayer { switchEngine(to: KSAVPlayer.self) }
                 showToast("AirPlay: picture and sound on the TV")
             } else {
-                startAirPlayCopy()
+                airPlaySoundOnly = true
             }
         } else {
+            airPlaySoundOnly = false
             cancelAirPlayCopy()
             if usingAVPlayer || playbackURL != nil {
                 playbackURL = nil
@@ -1016,10 +1018,21 @@ final class PlayerModel: ObservableObject {
                     self.airPlayProgress = nil
                     if !MainActorFlag.cancelled {
                         self.showToast("AirPlay: \(error.localizedDescription) Sound only.")
+                        self.airPlaySoundOnly = self.airPlayActive
                     }
                 }
             }
         }
+    }
+
+    func sendPictureToAirPlay() {
+        airPlaySoundOnly = false
+        startAirPlayCopy()
+    }
+
+    func cancelAirPlayPicture() {
+        cancelAirPlayCopy()
+        airPlaySoundOnly = airPlayActive && !canAirPlayVideo
     }
 
     private func useAirPlayCopy(_ url: URL) {
@@ -1042,6 +1055,9 @@ final class PlayerModel: ObservableObject {
         applyAudioFilters()
         options.videoDelay = -Double(audioDelayMs) / 1000
         isReady = false
+        // KSPlayerLayer swaps the engine (and its view) in place when the URL is set again
+        // with a different first player type. Recreating the SwiftUI view instead killed playback.
+        coordinator.playerLayer?.set(url: currentURL, options: options)
         engineToken += 1
     }
 
