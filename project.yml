@@ -9,6 +9,9 @@ packages:
   KSPlayer:
     url: https://github.com/kingslay/KSPlayer.git
     exactVersion: 2.3.4
+  FFmpegKit:
+    url: https://github.com/kingslay/FFmpegKit.git
+    from: 6.1.3
 
 targets:
   FuadPlayer:
@@ -19,6 +22,8 @@ targets:
     dependencies:
       - package: KSPlayer
         product: KSPlayer
+      - package: FFmpegKit
+        product: FFmpegKit
     info:
       path: Sources/Info.plist
       properties:
@@ -74,7 +79,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.futik0007.fuadplayer
         PRODUCT_NAME: FuadPlayer
-        MARKETING_VERSION: "2.8"
+        MARKETING_VERSION: "2.9"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"

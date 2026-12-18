@@ -23,7 +23,9 @@ final class PlayerModel: ObservableObject {
     /// Always-current playback position used by the logic.
     private(set) var now: Double = 0
     @Published private(set) var duration: Double = 0
-    @Published private(set) var isPlaying = false
+    @Published private(set) var isPlaying = false {
+        didSet { if isPlaying, frozenFrame != nil { frozenFrame = nil } }
+    }
     @Published private(set) var isBuffering = true
     @Published private(set) var errorText: String?
     @Published private(set) var isReady = false
@@ -74,6 +76,12 @@ final class PlayerModel: ObservableObject {
     // are switched to the AVPlayer engine while an AirPlay route is active (picture + sound on the TV).
     @Published private(set) var engineToken = 0
     @Published private(set) var airPlayActive = false
+    /// While AirPlay is active for an MKV, playback uses an MP4 copy made by `Remuxer`.
+    @Published private(set) var playbackURL: URL?
+    @Published private(set) var airPlayProgress: Double?
+    private var remuxTask: Task<Void, Never>?
+
+    var currentURL: URL { playbackURL ?? item.url }
     private var routeObserver: NSObjectProtocol?
 
     private var ticker: AnyCancellable?
@@ -162,7 +170,7 @@ final class PlayerModel: ObservableObject {
             }
             startThumbnails()
             scheduleHide()
-            rememberMediaInfo(layer.player)
+            if playbackURL == nil { rememberMediaInfo(layer.player) }
         case .error:
             errorText = "This file couldn't be played."
             isBuffering = false
@@ -270,7 +278,8 @@ final class PlayerModel: ObservableObject {
         currentTime = target
         now = target
         frozenFrame = nil
-        coordinator.seek(time: target)
+        // Keep the current state: seeking while paused stays paused (like Infuse).
+        coordinator.playerLayer?.seek(time: target, autoPlay: coordinator.state.isPlaying) { _ in }
     }
 
     func skipForward() { skip(forward: true) }
@@ -666,8 +675,16 @@ final class PlayerModel: ObservableObject {
     func play(_ next: VideoItem) {
         saveProgress()
         guard let library else { return }
+        cancelAirPlayCopy()
+        playbackURL = nil
         item = next
         KSOptions.firstPlayerType = airPlayActive && canAirPlayVideo ? KSAVPlayer.self : KSMEPlayer.self
+        if airPlayActive, !canAirPlayVideo {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                self?.startAirPlayCopy()
+            }
+        }
         externalSubtitleURLs = library.externalSubtitles(for: next)
         options = Self.makeOptions(startTime: settings.resumePlayback ? library.startTime(for: next) : 0, speed: speed)
         applyAudioFilters()
@@ -744,8 +761,13 @@ final class PlayerModel: ObservableObject {
 
     func returnedToForeground() {
         guard !isPlaying, isReady else { return }
-        // Ask the engine to draw the current frame again.
-        coordinator.seek(time: now)
+        // Ask the engine to draw the current frame again, without starting playback.
+        coordinator.playerLayer?.seek(time: now, autoPlay: false) { [weak self] _ in
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                self?.frozenFrame = nil
+            }
+        }
     }
 
     var canAirPlayVideo: Bool { ["mp4", "m4v", "mov"].contains(item.url.pathExtension.lowercased()) }
@@ -759,11 +781,87 @@ final class PlayerModel: ObservableObject {
                 if !usingAVPlayer { switchEngine(to: KSAVPlayer.self) }
                 showToast("AirPlay: picture and sound on the TV")
             } else {
-                showToast("AirPlay sends only sound for \(item.ext) files. For picture use Screen Mirroring in Control Center.")
+                startAirPlayCopy()
             }
-        } else if usingAVPlayer {
-            switchEngine(to: KSMEPlayer.self)
+        } else {
+            cancelAirPlayCopy()
+            if usingAVPlayer || playbackURL != nil {
+                playbackURL = nil
+                switchEngine(to: KSMEPlayer.self)
+            }
         }
+    }
+
+    private static var airPlayFolder: URL {
+        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("AirPlay", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    /// MKV → MP4 (stream copy) so AVPlayer can send picture and sound to the TV.
+    private func startAirPlayCopy() {
+        guard remuxTask == nil else { return }
+        let source = item.url
+        let target = Self.airPlayFolder.appendingPathComponent(item.id.replacingOccurrences(of: "/", with: "__") + ".airplay.mp4")
+        // Reuse a finished copy of this file
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: target.path),
+           (attrs[.size] as? Int64 ?? 0) > 1_000_000,
+           UserDefaults.standard.string(forKey: "airplay.done") == target.lastPathComponent {
+            useAirPlayCopy(target)
+            return
+        }
+        // Need roughly the file size in free space
+        let free = (try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? 0
+        if free > 0, free < item.size + 300_000_000 {
+            showToast("Not enough free space to prepare AirPlay (needs \(item.size.fileSizeText)).")
+            return
+        }
+        // Clean up older copies
+        for file in (try? FileManager.default.contentsOfDirectory(at: Self.airPlayFolder, includingPropertiesForKeys: nil)) ?? [] where file != target {
+            try? FileManager.default.removeItem(at: file)
+        }
+        let audioStream = currentAudioTrack.map { Int32($0.trackID) }
+        MainActorFlag.cancelled = false
+        airPlayProgress = 0
+        remuxTask = Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                try Remuxer.remux(input: source, output: target, preferredAudio: audioStream, progress: { p in
+                    Task { @MainActor in self?.airPlayProgress = p }
+                }, isCancelled: {
+                    // Read on the remux thread; the flag is only set from the main actor.
+                    MainActorFlag.cancelled
+                })
+                await MainActor.run {
+                    guard let self else { return }
+                    self.remuxTask = nil
+                    self.airPlayProgress = nil
+                    UserDefaults.standard.set(target.lastPathComponent, forKey: "airplay.done")
+                    if self.airPlayActive, self.item.url == source { self.useAirPlayCopy(target) }
+                }
+            } catch {
+                await MainActor.run {
+                    guard let self else { return }
+                    self.remuxTask = nil
+                    self.airPlayProgress = nil
+                    if !MainActorFlag.cancelled {
+                        self.showToast("AirPlay: \(error.localizedDescription) Sound only.")
+                    }
+                }
+            }
+        }
+    }
+
+    private func useAirPlayCopy(_ url: URL) {
+        playbackURL = url
+        switchEngine(to: KSAVPlayer.self)
+        showToast("AirPlay: picture and sound on the TV")
+    }
+
+    private func cancelAirPlayCopy() {
+        guard remuxTask != nil else { return }
+        MainActorFlag.cancelled = true
+        remuxTask = nil
+        airPlayProgress = nil
     }
 
     private func switchEngine(to type: MediaPlayerProtocol.Type) {
@@ -888,6 +986,10 @@ final class PlayerModel: ObservableObject {
     }
 
     func close() {
+        cancelAirPlayCopy()
+        // The AirPlay copy can be several GB: don't keep it around.
+        try? FileManager.default.removeItem(at: Self.airPlayFolder)
+        UserDefaults.standard.removeObject(forKey: "airplay.done")
         saveProgress()
         KSOptions.firstPlayerType = KSMEPlayer.self
         if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
@@ -1033,4 +1135,10 @@ final class SmoothOptions: KSOptions {
         // Show this frame and drop the next one: at 2× this displays every other frame, evenly.
         return (diff, .dropNextFrame)
     }
+}
+
+
+/// Cancellation flag for the remux loop (single AirPlay copy at a time).
+enum MainActorFlag {
+    nonisolated(unsafe) static var cancelled = false
 }

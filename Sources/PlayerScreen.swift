@@ -108,6 +108,24 @@ struct PlayerScreen: View {
 
             SkipAndUpNextOverlay(model: model)
 
+            if let p = model.airPlayProgress {
+                VStack {
+                    HStack(spacing: 10) {
+                        Image(systemName: "airplayvideo")
+                        Text("Preparing AirPlay… \(Int(p * 100))%")
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                        ProgressView(value: p).frame(width: 80).tint(.white)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .glassCapsule()
+                    .padding(.top, 70)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+
             // Hardware volume buttons while the controls are hidden: show the volume pill briefly.
             if volumeFlash, !model.controlsVisible || model.isLocked {
                 VStack {
@@ -205,7 +223,7 @@ struct PlayerScreen: View {
 
     private func videoLayer(size: CGSize) -> some View {
         let frame = model.videoFrame(in: size)
-        return KSVideoPlayer(coordinator: model.coordinator, url: model.item.url, options: model.options)
+        return KSVideoPlayer(coordinator: model.coordinator, url: model.currentURL, options: model.options)
             .onStateChanged { layer, state in
                 model.stateChanged(layer, state)
             }
