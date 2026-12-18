@@ -55,40 +55,6 @@ struct QuickMenu: View {
                     }
                 }
                 divider
-                plainRow(icon: model.nightMode ? "moon.stars.fill" : "moon.stars", title: "Night Mode",
-                         value: model.nightMode ? "On" : "Off") {
-                    model.nightMode.toggle()
-                    model.showToast(model.nightMode ? "Night Mode on: loud scenes are softened" : "Night Mode off")
-                }
-                divider
-                row(.sleep, icon: "moon.zzz", title: "Sleep Timer", value: model.sleepText) {
-                    option("Off", selected: model.sleepDeadline == nil && !model.sleepAtEnd) { model.setSleep(minutes: nil) }
-                    ForEach(PlayerModel.sleepChoices, id: \.self) { m in
-                        option("\(m) minutes", selected: false) { model.setSleep(minutes: m) }
-                    }
-                    option("End of Video", selected: model.sleepAtEnd) { model.setSleepAtEnd() }
-                }
-                divider
-                row(.loop, icon: model.loopMode.icon, title: "Repeat", value: model.loopMode.rawValue) {
-                    ForEach(PlayerModel.LoopMode.allCases) { mode in
-                        option(mode.rawValue, selected: model.loopMode == mode) { model.loopMode = mode }
-                    }
-                }
-                divider
-                plainRow(icon: "point.topleft.down.to.point.bottomright.curvepath", title: "A-B Repeat", value: model.abText) {
-                    model.cycleABRepeat()
-                }
-                divider
-                plainRow(icon: "camera", title: "Screenshot", value: nil) {
-                    model.panel = nil
-                    model.takeScreenshot()
-                }
-                divider
-                plainRow(icon: "info.circle", title: "Playback Info", value: model.showStats ? "On" : "Off") {
-                    model.showStats.toggle()
-                    model.panel = nil
-                }
-                divider
                 Button {
                     model.panel = nil
                     model.showAdvanced = true
@@ -106,7 +72,9 @@ struct QuickMenu: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 4)
         }
-        .frame(width: 310, height: 270)
+        .frame(width: 320)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxHeight: 300)
         .foregroundStyle(.white)
         .glassPanel(cornerRadius: 24)
     }
@@ -221,13 +189,14 @@ struct AdvancedOptionsView: View {
     @State private var tab: Tab = .video
 
     enum Tab: String, CaseIterable, Identifiable {
-        case video = "Video", audio = "Audio", subtitles = "Subtitles"
+        case video = "Video", audio = "Audio", subtitles = "Subtitles", more = "More"
         var id: String { rawValue }
         var icon: String {
             switch self {
             case .video: return "video"
             case .audio: return "speaker.wave.2"
             case .subtitles: return "captions.bubble"
+            case .more: return "ellipsis.circle"
             }
         }
     }
@@ -239,6 +208,7 @@ struct AdvancedOptionsView: View {
                 case .video: videoSection
                 case .audio: audioSection
                 case .subtitles: subtitleSection
+                case .more: moreSection
                 }
             }
             .navigationTitle(tab.rawValue)
@@ -320,6 +290,45 @@ struct AdvancedOptionsView: View {
                 LabeledContent(info[i].0) { Text(info[i].1).multilineTextAlignment(.trailing).font(.footnote) }
             }
         } header: { Text("Info") }
+    }
+
+    // MARK: More
+
+    @ViewBuilder
+    private var moreSection: some View {
+        Section {
+            Toggle(isOn: $model.nightMode) { Label("Night Mode", systemImage: "moon.stars") }
+        } footer: { Text("Softens loud scenes and lifts quiet dialogue.") }
+
+        Section {
+            Menu {
+                Button("Off") { model.setSleep(minutes: nil) }
+                ForEach(PlayerModel.sleepChoices, id: \.self) { m in
+                    Button("\(m) minutes") { model.setSleep(minutes: m) }
+                }
+                Button("End of Video") { model.setSleepAtEnd() }
+            } label: {
+                LabeledContent { Text(model.sleepText).foregroundStyle(.secondary) } label: {
+                    Label("Sleep Timer", systemImage: "moon.zzz").foregroundStyle(.primary)
+                }
+            }
+            Picker(selection: $model.loopMode) {
+                ForEach(PlayerModel.LoopMode.allCases) { Text($0.rawValue).tag($0) }
+            } label: { Label("Repeat", systemImage: "repeat") }
+            Button { model.cycleABRepeat() } label: {
+                LabeledContent { Text(model.abText).foregroundStyle(.secondary) } label: {
+                    Label("A-B Repeat", systemImage: "point.topleft.down.to.point.bottomright.curvepath").foregroundStyle(.primary)
+                }
+            }
+        }
+
+        Section {
+            Button {
+                dismiss()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { model.takeScreenshot() }
+            } label: { Label("Screenshot", systemImage: "camera").foregroundStyle(.primary) }
+            Toggle(isOn: $model.showStats) { Label("Playback Info", systemImage: "info.circle") }
+        }
     }
 
     // MARK: Audio
