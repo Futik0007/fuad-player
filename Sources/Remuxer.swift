@@ -8,9 +8,9 @@ import Libswresample
 /// without re-encoding the video, so AVPlayer can open it and send picture + sound over AirPlay
 /// (this is what Infuse does). Takes roughly as long as reading the file once.
 ///
-/// Audio: AAC (stereo) and AC3 are copied; anything else (E-AC3, DTS, TrueHD, FLAC, Opus, 5.1 AAC …)
-/// is converted to stereo AAC, because TVs and projectors with AirPlay (Samsung, LG …) refuse the
-/// rest with "cannot play". The MP4 is written with its index at the front (faststart).
+/// Audio: stereo AAC is copied; anything else (AC3, E-AC3, DTS, TrueHD, FLAC, Opus, 5.1 AAC …) is
+/// converted to stereo AAC. A Mac receiving AirPlay stays silent with AC3, and TVs / projectors
+/// (Samsung, LG …) refuse many formats with "cannot play". The MP4 has its index at the front (faststart).
 enum Remuxer {
     enum Failure: LocalizedError {
         case open, noVideo, unsupportedVideo, noAudio, output, cancelled
@@ -54,9 +54,7 @@ enum Remuxer {
 
         // Audio: the track being listened to, otherwise the default / first one.
         func channels(_ i: Int) -> Int32 { stream(i)?.pointee.codecpar.pointee.ch_layout.nb_channels ?? 0 }
-        func copyable(_ i: Int) -> Bool {
-            codec(i) == AV_CODEC_ID_AC3 || (codec(i) == AV_CODEC_ID_AAC && channels(i) <= 2)
-        }
+        func copyable(_ i: Int) -> Bool { codec(i) == AV_CODEC_ID_AAC && channels(i) <= 2 }
         let audioStreams = (0 ..< count).filter { type($0) == AVMEDIA_TYPE_AUDIO }
         var audioIndex: Int?
         if let p = preferredAudio.map(Int.init), audioStreams.contains(p) { audioIndex = p }
@@ -116,6 +114,7 @@ enum Remuxer {
             ost.pointee.codecpar.pointee.codec_tag = codec(index) == AV_CODEC_ID_HEVC ? 0x3163_7668 : 0
             ost.pointee.time_base = ist.pointee.time_base
             ost.pointee.disposition = AV_DISPOSITION_DEFAULT
+            av_dict_copy(&ost.pointee.metadata, ist.pointee.metadata, 0) // language → "English" instead of "Track 2"
             map[index] = ost.pointee.index
         }
 

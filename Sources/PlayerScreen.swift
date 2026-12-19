@@ -47,6 +47,14 @@ struct PlayerScreen: View {
                 }
                 .foregroundStyle(.white.opacity(0.7))
                 .allowsHitTesting(false)
+            } else if model.showsAirPlayScreen {
+                // AirPlay video: picture and subtitles are on the TV / Mac (like Infuse).
+                VStack(spacing: 10) {
+                    Image(systemName: "airplayvideo").font(.system(size: 44, weight: .light))
+                    Text("Playing on \(model.airPlayDeviceName)").font(.headline)
+                }
+                .foregroundStyle(.white.opacity(0.7))
+                .allowsHitTesting(false)
             } else {
                 // Subtitles stay where they are when the controls appear (like Infuse).
                 GeometryReader { geo in

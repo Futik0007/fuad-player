@@ -473,24 +473,62 @@ final class PlayerModel: ObservableObject {
 
     // MARK: - Subtitles
 
-    var subtitleInfos: [any SubtitleInfo] { coordinator.subtitleModel.subtitleInfos }
+    /// The subtitles to offer. During AirPlay with the MP4 copy these are the copy's own text tracks
+    /// (AVPlayer shows them on the TV); otherwise KSPlayer's list, without duplicates (each engine
+    /// start adds its tracks again; the newest object of an ID is the live one).
+    var subtitleInfos: [any SubtitleInfo] {
+        if usingCopySubtitles { return copySubtitles }
+        var seen = Set<String>()
+        let newestFirst = coordinator.subtitleModel.subtitleInfos.reversed().filter { seen.insert($0.subtitleID).inserted }
+        return Array(newestFirst.reversed())
+    }
 
-    var selectedSubtitleID: String? { coordinator.subtitleModel.selectedSubtitleInfo?.subtitleID }
+    var selectedSubtitleID: String? {
+        if usingCopySubtitles { return copySubtitles.first { $0.isEnabled }?.subtitleID }
+        return coordinator.subtitleModel.selectedSubtitleInfo?.subtitleID
+    }
 
     var selectedSubtitleName: String {
-        guard let info = coordinator.subtitleModel.selectedSubtitleInfo else { return "Off" }
+        let info: (any SubtitleInfo)?
+        if usingCopySubtitles {
+            info = copySubtitles.first { $0.isEnabled }
+        } else {
+            info = coordinator.subtitleModel.selectedSubtitleInfo
+        }
+        guard let info else { return "Off" }
         return Self.displayName(info)
     }
 
     /// `remember`: the user picked this, so the next video starts with a matching subtitle.
     func selectSubtitle(id: String?, remember: Bool = true) {
         let info = subtitleInfos.first { $0.subtitleID == id }
-        coordinator.subtitleModel.selectedSubtitleInfo = info
-        if let track = info as? MediaPlayerTrack {
-            player?.select(track: track)
+        if usingCopySubtitles {
+            selectCopySubtitle(info as? CopySubtitle)
+        } else {
+            coordinator.subtitleModel.selectedSubtitleInfo = info
+            if let track = info as? MediaPlayerTrack {
+                player?.select(track: track)
+            }
         }
+        // Carry the choice over when the engine changes (AirPlay on / off).
+        subtitleRestore = (id: usingCopySubtitles ? nil : id, memory: SubtitleMemory.make(info))
         trackRevision += 1
         if remember { SubtitleMemory.save(info) }
+    }
+
+    // MARK: Subtitles across engine switches / AirPlay copy
+
+    /// The subtitle that was on before the engine changed, put back once the new engine lists its tracks.
+    private var subtitleRestore: (id: String?, memory: SubtitleMemory)?
+    @Published private(set) var copySubtitles: [CopySubtitle] = []
+    private var copySubtitleGroup: AVMediaSelectionGroup?
+    private var usingCopySubtitles: Bool { playbackURL != nil && player is KSAVPlayer && !copySubtitles.isEmpty }
+
+    /// The picture (and its subtitles) is on an AirPlay screen; the phone only has the controls.
+    var showsAirPlayScreen: Bool { airPlayActive && player is KSAVPlayer && !airPlaySoundOnly }
+
+    var airPlayDeviceName: String {
+        AVAudioSession.sharedInstance().currentRoute.outputs.first { $0.portType == .airPlay }?.portName ?? "AirPlay"
     }
 
     static func displayName(_ info: any SubtitleInfo) -> String {
@@ -557,6 +595,15 @@ final class PlayerModel: ObservableObject {
         let infos = subtitleInfos
         trackRevision += 1
         guard coordinator.subtitleModel.selectedSubtitleInfo == nil else { return }
+        // 0) The engine just changed (AirPlay on / off): put back what was on before.
+        if let restore = subtitleRestore, !(player is KSAVPlayer) {
+            subtitleRestore = nil
+            if restore.memory.off { return }
+            if let match = infos.first(where: { restore.id != nil && $0.subtitleID == restore.id }) ?? restore.memory.bestMatch(in: infos) {
+                selectSubtitle(id: match.subtitleID, remember: false)
+                return
+            }
+        }
         // 1) Same kind of subtitle the user chose last time (language / external file / off).
         if let memory = SubtitleMemory.load() {
             if memory.off { return }
@@ -992,7 +1039,7 @@ final class PlayerModel: ObservableObject {
     private func startAirPlayCopy() {
         guard remuxTask == nil else { return }
         let source = item.url
-        let target = Self.airPlayFolder.appendingPathComponent(item.id.replacingOccurrences(of: "/", with: "__") + ".airplay2.mp4")  // v2 (2.18): AAC audio + faststart
+        let target = Self.airPlayFolder.appendingPathComponent(item.id.replacingOccurrences(of: "/", with: "__") + ".airplay3.mp4")  // v3 (2.19): AAC audio (AC3 too) + faststart
         // Reuse a finished copy of this file
         if let attrs = try? FileManager.default.attributesOfItem(atPath: target.path),
            (attrs[.size] as? Int64 ?? 0) > 1_000_000,
@@ -1061,20 +1108,34 @@ final class PlayerModel: ObservableObject {
     private var airPlaySubtitle: (on: Bool, language: String?) = (false, nil)
 
     /// The AirPlay copy carries the text subtitles as MP4 text tracks; AVPlayer shows the chosen
-    /// one on the phone and on the TV.
+    /// one on the phone and on the TV. They are listed in the Subtitles menu while the copy plays.
     private func selectCopySubtitle() async {
         guard let av = player as? KSAVPlayer, let item = av.player.currentItem,
               let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
-        guard airPlaySubtitle.on else {
-            item.select(nil, in: group)
-            return
+        copySubtitleGroup = group
+        var counts: [String: Int] = [:]
+        copySubtitles = group.options.enumerated().map { index, option in
+            var name = option.displayName
+            counts[name, default: 0] += 1
+            if counts[name, default: 0] > 1 { name += " \(counts[name, default: 0])" }
+            let tag = option.extendedLanguageTag ?? option.locale?.identifier
+            let language = tag.map { SubtitleMemory.normalize(String($0.prefix(3)).replacingOccurrences(of: "-", with: "")) }
+            return CopySubtitle(index: index, name: name, language: language)
         }
-        let wanted = airPlaySubtitle.language
-        let pick = group.options.first { option in
-            guard let wanted, let tag = option.extendedLanguageTag ?? option.locale?.identifier else { return false }
-            return SubtitleMemory.normalize(String(tag.prefix(3)).replacingOccurrences(of: "-", with: "")) == wanted
-        } ?? group.options.first
-        item.select(pick, in: group)
+        var pick: CopySubtitle?
+        if airPlaySubtitle.on {
+            pick = copySubtitles.first { airPlaySubtitle.language != nil && $0.language == airPlaySubtitle.language } ?? copySubtitles.first
+        }
+        selectCopySubtitle(pick)
+    }
+
+    private func selectCopySubtitle(_ subtitle: CopySubtitle?) {
+        guard let av = player as? KSAVPlayer, let item = av.player.currentItem, let group = copySubtitleGroup else { return }
+        let option = subtitle.flatMap { $0.index < group.options.count ? group.options[$0.index] : nil }
+        item.select(option, in: group)
+        copySubtitles.forEach { $0.isEnabled = $0 === subtitle }
+        airPlaySubtitle = (subtitle != nil, subtitle?.language)
+        trackRevision += 1
     }
 
     private func useAirPlayCopy(_ url: URL) {
@@ -1096,6 +1157,15 @@ final class PlayerModel: ObservableObject {
 
     private func switchEngine(to type: MediaPlayerProtocol.Type) {
         saveProgress()
+        if !(player is KSAVPlayer) {
+            let selected = coordinator.subtitleModel.selectedSubtitleInfo
+            subtitleRestore = (id: selected?.subtitleID, memory: SubtitleMemory.make(selected))
+        }
+        // The old engine's subtitle tracks are dead objects (they showed nothing and piled up as
+        // duplicates); setting the URL again empties the list, the new engine fills it.
+        copySubtitles = []
+        copySubtitleGroup = nil
+        coordinator.subtitleModel.url = item.url
         if resumeAt == nil {
             let t = player?.currentPlaybackTime ?? now
             let position = t.isFinite && t > 0 ? t : now
@@ -1300,16 +1370,23 @@ struct SubtitleMemory: Codable {
 
     private static let key = "lastSubtitleChoice.v1"
 
-    static func save(_ info: (any SubtitleInfo)?) {
-        let memory: SubtitleMemory
-        if let info {
-            let track = info as? MediaPlayerTrack
-            let lang = track?.languageCode.flatMap { $0.isEmpty ? nil : normalize($0) } ?? guessLanguage(info.name)
-            memory = SubtitleMemory(off: false, external: track == nil, language: lang, name: info.name,
-                                    forced: info.name.localizedCaseInsensitiveContains("forced"))
-        } else {
-            memory = SubtitleMemory(off: true, external: false, language: nil, name: "", forced: false)
+    static func make(_ info: (any SubtitleInfo)?) -> SubtitleMemory {
+        guard let info else {
+            return SubtitleMemory(off: true, external: false, language: nil, name: "", forced: false)
         }
+        if let copy = info as? CopySubtitle {
+            // A text track of the AirPlay copy: it came from the video file itself.
+            return SubtitleMemory(off: false, external: false, language: copy.language ?? guessLanguage(copy.name),
+                                  name: copy.name, forced: copy.name.localizedCaseInsensitiveContains("forced"))
+        }
+        let track = info as? MediaPlayerTrack
+        let lang = track?.languageCode.flatMap { $0.isEmpty ? nil : normalize($0) } ?? guessLanguage(info.name)
+        return SubtitleMemory(off: false, external: track == nil, language: lang, name: info.name,
+                              forced: info.name.localizedCaseInsensitiveContains("forced"))
+    }
+
+    static func save(_ info: (any SubtitleInfo)?) {
+        let memory = make(info)
         if let data = try? JSONEncoder().encode(memory) {
             UserDefaults.standard.set(data, forKey: key)
         }
@@ -1402,4 +1479,23 @@ final class SmoothOptions: KSOptions {
 /// Cancellation flag for the remux loop (single AirPlay copy at a time).
 enum MainActorFlag {
     nonisolated(unsafe) static var cancelled = false
+}
+
+/// A text subtitle track of the AirPlay MP4 copy (shown by AVPlayer on the TV).
+final class CopySubtitle: SubtitleInfo {
+    let index: Int
+    let name: String
+    let language: String?
+    var delay: TimeInterval = 0
+    var isEnabled = false
+    var subtitleID: String { "airplay-copy-\(index)" }
+
+    init(index: Int, name: String, language: String?) {
+        self.index = index
+        self.name = name
+        self.language = language
+    }
+
+    /// AVPlayer draws these itself; nothing for the phone's subtitle overlay.
+    func search(for _: TimeInterval) -> [SubtitlePart] { [] }
 }
