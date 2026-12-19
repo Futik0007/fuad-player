@@ -12,7 +12,7 @@ struct QuickMenu: View {
     var maxHeight: CGFloat = 400
     @State private var open: Section?
 
-    enum Section { case speed, audio, subtitles, translate }
+    enum Section { case boost, speed, audio, subtitles, translate }
 
     private let corner: CGFloat = 32
 
@@ -34,6 +34,7 @@ struct QuickMenu: View {
                 }
                 .frame(maxHeight: max(120, maxHeight - 90))
             } else {
+                row(.boost)
                 row(.speed)
                 row(.audio)
                 row(.subtitles)
@@ -85,6 +86,7 @@ struct QuickMenu: View {
 
     private func icon(_ section: Section) -> String {
         switch section {
+        case .boost: return "speaker.wave.3.fill"
         case .speed: return "gauge.with.dots.needle.33percent"
         case .audio: return "music.note"
         case .subtitles: return "text.bubble"
@@ -95,8 +97,9 @@ struct QuickMenu: View {
     /// Infuse shows the current audio / subtitle track as the row's title.
     private func title(_ section: Section) -> String {
         switch section {
+        case .boost: return model.volumeBoost == 0 ? "Volume Boost" : "+\(model.volumeBoost)%"
         case .speed: return "Playback Speed"
-        case .audio: return model.currentAudioTrack.map(PlayerModel.trackName) ?? "Audio"
+        case .audio: return model.audioTitle
         case .subtitles: return model.selectedSubtitleID == nil ? "Subtitles Off" : model.selectedSubtitleName
         case .translate: return "Translate Subtitles"
         }
@@ -107,6 +110,10 @@ struct QuickMenu: View {
     @ViewBuilder
     private func options(_ section: Section) -> some View {
         switch section {
+        case .boost:
+            ForEach(AppSettings.boostChoices, id: \.self) { value in
+                option(value == 0 ? "Off" : "+\(value)%", selected: model.volumeBoost == value) { model.volumeBoost = value }
+            }
         case .speed:
             ForEach(AppSettings.speedChoices.filter { $0 >= 0.5 && $0 <= 2 }, id: \.self) { value in
                 option(value == 1 ? "Normal" : String(format: "%gx", value), selected: abs(model.speed - value) < 0.01) {
@@ -119,7 +126,7 @@ struct QuickMenu: View {
                 Text("No audio tracks").font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 10)
             }
             ForEach(tracks.indices, id: \.self) { i in
-                option(PlayerModel.trackName(tracks[i]), selected: tracks[i].isEnabled) {
+                option(tracks.count == 1 ? model.audioTitle : PlayerModel.trackName(tracks[i]), selected: tracks[i].isEnabled) {
                     model.select(audio: tracks[i])
                 }
             }
@@ -373,7 +380,7 @@ struct AdvancedOptionsView: View {
     private var audioTab: some View {
         let _ = model.trackRevision
         let tracks = model.audioTracks
-        link("Audio Track", value: model.currentAudioTrack.map(PlayerModel.trackName) ?? "None") {
+        link("Audio Track", value: model.audioTitle) {
             ChoiceList(title: "Audio Track", options: tracks.indices.map { ($0, PlayerModel.trackName(tracks[$0])) },
                        isSelected: { tracks[$0].isEnabled }) { model.select(audio: tracks[$0]) }
         }

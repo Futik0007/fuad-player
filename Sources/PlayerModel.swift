@@ -1329,6 +1329,15 @@ final class PlayerModel: ObservableObject {
 
     /// Language of the subtitle shown when the AirPlay copy starts (nil = subtitles off).
     private var airPlaySubtitle: (on: Bool, language: String?) = (false, nil)
+    /// The file's own audio track name ("English - Dolby Digital 5.1"), shown while AirPlay plays the
+    /// stream / copy whose sound was converted to AAC.
+    private var airPlaySourceAudioName: String?
+
+    /// Name of the audio being heard, as in the file (also during AirPlay).
+    var audioTitle: String {
+        if playbackURL != nil, let name = airPlaySourceAudioName { return name }
+        return currentAudioTrack.map(Self.trackName) ?? "Audio"
+    }
 
     /// The AirPlay copy carries the text subtitles as MP4 text tracks; AVPlayer shows the chosen
     /// one on the phone and on the TV. They are listed in the Subtitles menu while the copy plays.
@@ -1343,12 +1352,17 @@ final class PlayerModel: ObservableObject {
             // iOS 27 adds subtitles translated on the device from the English track ("… Translated").
             let translated = option.hasMediaCharacteristic(AVMediaCharacteristic(rawValue: "public.machine-generated"))
                 || option.displayName.localizedCaseInsensitiveContains("translated")
-            var name = language.flatMap { Locale(identifier: "en").localizedString(forLanguageCode: $0) } ?? option.displayName
-            if translated { name += " (Translated)" }
+            var name = option.displayName
+            if translated {
+                name = (language.flatMap { Locale(identifier: "en").localizedString(forLanguageCode: $0) } ?? name) + " (Translated)"
+            }
             counts[name, default: 0] += 1
             if counts[name, default: 0] > 1 { name += " \(counts[name, default: 0])" }
-            return CopySubtitle(index: index, name: name, language: language)
+            return CopySubtitle(index: index, name: name, language: language, translated: translated)
         }
+        // iOS adds translations for languages the file already has (a second "Russian"): leave those out.
+        let real = Set(copySubtitles.filter { !$0.translated }.compactMap(\.language))
+        copySubtitles = copySubtitles.filter { !$0.translated || !($0.language.map(real.contains) ?? false) }
         var pick: CopySubtitle?
         if airPlaySubtitle.on {
             pick = copySubtitles.first { airPlaySubtitle.language != nil && $0.language == airPlaySubtitle.language } ?? copySubtitles.first
@@ -1371,6 +1385,7 @@ final class PlayerModel: ObservableObject {
         let language = (selected as? MediaPlayerTrack)?.languageCode.flatMap { $0.isEmpty ? nil : SubtitleMemory.normalize($0) }
             ?? selected.flatMap { SubtitleMemory.guessLanguage($0.name) }
         airPlaySubtitle = (selected != nil, language)
+        if !(player is KSAVPlayer) { airPlaySourceAudioName = currentAudioTrack.map(Self.trackName) }
     }
 
     private func useAirPlayCopy(_ url: URL) {
@@ -1774,14 +1789,16 @@ final class CopySubtitle: SubtitleInfo {
     let index: Int
     let name: String
     let language: String?
+    let translated: Bool
     var delay: TimeInterval = 0
     var isEnabled = false
     var subtitleID: String { "airplay-copy-\(index)" }
 
-    init(index: Int, name: String, language: String?) {
+    init(index: Int, name: String, language: String?, translated: Bool = false) {
         self.index = index
         self.name = name
         self.language = language
+        self.translated = translated
     }
 
     /// AVPlayer draws these itself; nothing for the phone's subtitle overlay.
