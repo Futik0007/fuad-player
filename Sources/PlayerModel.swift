@@ -902,11 +902,19 @@ final class PlayerModel: ObservableObject {
         guard let player else { return [] }
         var rows: [(String, String)] = []
         rows.append(("Engine", player is KSAVPlayer ? "AVPlayer" : "FFmpeg · \(options.hardwareDecode ? "hardware decode" : "software")"))
-        if let video = player.tracks(mediaType: .video).first(where: { $0.isEnabled }) {
+        let videoTracks = player.tracks(mediaType: .video)
+        let saved = library?.mediaInfo[item.id]
+        if let video = videoTracks.first(where: { $0.isEnabled }) ?? videoTracks.first {
             rows.append(("Video", video.description))
+        } else if let saved, !saved.video.isEmpty {
+            rows.append(("Video", saved.video))
         }
         if naturalSize != .zero { rows.append(("Size", "\(Int(naturalSize.width))×\(Int(naturalSize.height))")) }
-        if let audio = currentAudioTrack { rows.append(("Audio", Self.trackName(audio))) }
+        if let audio = currentAudioTrack ?? player.tracks(mediaType: .audio).first {
+            rows.append(("Audio", audio.description))
+        } else if let saved, !saved.audio.isEmpty {
+            rows.append(("Audio", saved.audio))
+        }
         if let info = player.dynamicInfo {
             rows.append(("Display", String(format: "%.1f fps", info.displayFPS)))
             if info.videoBitrate > 0 { rows.append(("Video bitrate", "\(info.videoBitrate / 1000) kbps")) }
@@ -915,6 +923,11 @@ final class PlayerModel: ObservableObject {
             rows.append(("Dropped", "\(info.droppedVideoFrameCount) frames"))
         }
         rows.append(("Speed", String(format: "%gx", Double(coordinator.playbackRate))))
+        let bundle = Bundle.main
+        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        rows.append(("App", "\(version) (\(build))"))
+        rows.append(("Show info", MetadataStore.shared.status(for: item)))
         return rows
     }
 

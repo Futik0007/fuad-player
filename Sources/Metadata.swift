@@ -30,6 +30,9 @@ final class MetadataStore: ObservableObject {
 
     @Published private(set) var byItem: [String: MediaMetadata] = [:]
     private var misses: [String: Date] = [:]
+    /// Why the last lookup of a file failed (shown in Playback Info).
+    private var problems: [String: String] = [:]
+    nonisolated(unsafe) private static var lastProblem: String?
     private var queue: [VideoItem] = []
     private var running = false
     /// Shows already downloaded in this session, by search text (all episodes of a season share one lookup).
@@ -52,6 +55,19 @@ final class MetadataStore: ObservableObject {
     }
 
     func metadata(for item: VideoItem) -> MediaMetadata? { byItem[item.id] }
+
+    /// "TVmaze · Game of Thrones", "looking up…", "not found (…)".
+    func status(for item: VideoItem) -> String {
+        if let found = byItem[item.id] {
+            return "\(found.source) · \(found.title)" + (found.episodeTitle.map { " · \($0)" } ?? "")
+        }
+        if queue.contains(where: { $0.id == item.id }) || running { return "looking up…" }
+        if misses[item.id] != nil {
+            let tried = Self.showQueries(for: item).joined(separator: ", ")
+            return "not found (\(problems[item.id] ?? "no match")) · tried: \(tried)"
+        }
+        return "not looked up yet"
+    }
 
     /// Looks up the files that have no information yet (in the background, one after another).
     func lookUp(_ items: [VideoItem]) {
@@ -77,11 +93,14 @@ final class MetadataStore: ObservableObject {
     private func run() async {
         while !queue.isEmpty {
             let item = queue.removeFirst()
+            Self.lastProblem = nil
             if let found = await fetch(item) {
                 byItem[item.id] = found
                 misses[item.id] = nil
+                problems[item.id] = nil
             } else {
                 misses[item.id] = Date()
+                problems[item.id] = Self.lastProblem
             }
             save()
         }
@@ -198,7 +217,10 @@ final class MetadataStore: ObservableObject {
               let id = json["id"] as? Int, let name = json["name"] as? String
         else { return nil }
         // singlesearch is fuzzy: make sure the result is really about what we searched for.
-        guard similar(name, query) else { return nil }
+        guard similar(name, query) else {
+            lastProblem = "TVmaze answered \"\(name)\" for \"\(query)\""
+            return nil
+        }
 
         var show = TVShow(
             name: name,
@@ -262,10 +284,18 @@ final class MetadataStore: ObservableObject {
     nonisolated private static func getJSON(_ url: URL) async -> Any? {
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.setValue("FuadPlayer/1.0", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200
-        else { return nil }
-        return try? JSONSerialization.jsonObject(with: data)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200 else {
+                if code != 404 { lastProblem = "HTTP \(code) from \(url.host ?? "")" }
+                return nil
+            }
+            return try JSONSerialization.jsonObject(with: data)
+        } catch {
+            lastProblem = error.localizedDescription
+            return nil
+        }
     }
 
     nonisolated private static func imageURL(_ value: Any?) -> URL? {
