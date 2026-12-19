@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 18 Aralık 2026 · Son sürüm: **2.17** (commit `edc16b5`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.18** (commit `5189cda`, build 29) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -49,16 +49,16 @@ Tarih: 18 Aralık 2026 · Son sürüm: **2.17** (commit `edc16b5`) · Dil: kulla
 - Kullanıcı: "Önemli olan player kısmı, uygulamanın gerisi zamanla gelişir." Öncelik oynatıcı.
 - Infuse'daki gibi bölüm adı (ör. "The Ghost of Harrenhal") için metadata (TMDB) ileride eklenebilir.
 
-## 6b. Kullanıcının 2.17 sonrası bildirdiği eksikler (18 Aralık 17:21) — SIRADAKİ İŞLER
-1. **Ayarlar panosunun boyutu ve konumu:** Kullanıcının gönderdiği Infuse ekran görüntüsündeki pano çok beğenildi, bizimki öyle değil. Infuse'da pano sağda, alttaki AirPlay/bölümler düğme grubunun hemen üstünde açılıyor. Kabaca ekran genişliğinin ~%30'u kadar geniş, büyük ve ferah satırları var (ikon + başlık + sağda ›), köşeleri çok yuvarlak cam görünümlü, kaydırma gerektirmeden 5 satırın hepsi görünüyor. Bizimkini (QuickMenu, PlayerMenus.swift, şu an `width: 320`, `maxHeight: 300`) aynı boyut ve konuma getir.
-2. **AirPlay'e geçince video baştan başlıyor:** Kaldığı yerden devam etmeli. Muhtemel yer: `switchEngine` / `useAirPlayCopy` (PlayerModel.swift). Yeni options'ta `startPlayTime = now` veriliyor, ama AVPlayer (KSAVPlayer) bunu uygulamıyor olabilir. readyToPlay'de açıkça `seek(to: kaydedilen zaman)` yapılmalı.
-3. **Ana ekrana dönerken mini oynatıcı (PiP) kendiliğinden açılıyor:** Bu olmamalı. PiP sadece kullanıcı mini oynatıcı düğmesine basınca açılmalı. `autoPiP` ayarını varsayılan olarak kapat, `canStartPictureInPictureAutomaticallyFromInline = false` yap.
-4. **AirPlay MacBook'a çalışıyor, ama akıllı TV/projektöre (Samsung Freestyle 2) "cannot play" hatası veriyor:** Muhtemel sebepler:
-   - AirPlay kopyası (MP4) içinde TV'nin çözemediği bir şey var: HEVC 10-bit, EAC3/DTS/FLAC/Opus ses ya da mov_text altyazı.
-   - MP4'te `faststart` (moov başta) yok.
-   - Samsung AirPlay alıcıları genelde H.264 + AAC (veya AC3) ile en güvenlisidir.
-   - Çözüm önerisi: kopyada ses AAC/AC3 değilse AAC'ye dönüştür, `movflags=+faststart` ekle, altyazı varken sorun çıkıyorsa altyazısız dene. Teşhis için Oynatma Bilgisi ve log ile hangi codec'te düştüğüne bak.
-   - Not: MP4/MOV dosyaları da doğrudan AVPlayer ile gidiyor; onların da Freestyle'da çalışıp çalışmadığını kontrol et.
+## 6b. 2.18'de yapılanlar (19 Aralık) — kullanıcı henüz TEST ETMEDİ
+18 Aralık'ta bildirilen 4 eksik kodda düzeltildi, CI başarılı:
+1. **Ayarlar panosu (QuickMenu):** Infuse tarzı. 5 büyük satır (ikon + başlık + sağda değer + ›), kaydırmasız. Satıra dokununca seçenekler aynı pano içinde açılıyor (‹ geri), seçim yapınca ana satırlara dönüyor. Konum: alttaki dişli/AirPlay grubunun tam üstü, sağa hizalı (`ButtonGroupBoundsKey` anchor preference, PlayerScreen.swift). Genişlik yatayda ekranın %32'si (300–380 pt), dikeyde en fazla 360. Satır yüksekliği boş alana göre 40–54 pt. Köşe 30.
+2. **AirPlay'de baştan başlama:** KSAVPlayer `startPlayTime`'ı hiç kullanmıyor (KSPlayer 2.3.4 kaynağında doğrulandı). `switchEngine` artık `resumeAt`'i saklıyor, readyToPlay'de `resumeAfterEngineSwitch` seek yapıyor ve oynatma/duraklatma durumunu koruyor. Geçiş sırasında ilerleme 0 olarak kaydedilmiyor.
+3. **PiP kendiliğinden açılması:** `KSOptions.canStartPictureInPictureAutomaticallyFromInline = false` (FuadPlayerApp) ve her KSOptions'a açıkça `AppSettings.autoPiP` veriliyor. Ayar varsayılan **kapalı**, yeni anahtar `autoPiP.v2` (eski "açık" değeri taşınmasın diye). Ayarlar'daki "Picture in Picture on Home" ile açılabilir.
+4. **Freestyle "cannot play":** Remuxer artık AAC (≤2 kanal) ve AC3'ü kopyalıyor; diğer her şeyi (E-AC3, DTS, TrueHD, FLAC, Opus, 5.1 AAC) `AudioTranscoder` ile 192 kb/s stereo AAC'ye çeviriyor (FFmpegKit'te `aac` encoder var, `ac3` encoder yok). MP4 `movflags=+faststart` ile yazılıyor. Kopya adı `.airplay2.mp4` oldu (eski kopyalar yeniden kullanılmasın diye).
+   - Hâlâ şüpheli kalanlar: **HEVC video** (Samsung AirPlay HEVC'yi açamayabilir; telefonda H.264'e çevirmek ağır, `h264_videotoolbox` iOS derlemesinde var mı bilinmiyor) ve **mov_text altyazı**. Freestyle hâlâ hata verirse önce altyazısız, sonra H.264 bir dosyayla dene.
+   - MP4/MOV dosyaları kopyasız gidiyor; ses EAC3/FLAC ise Freestyle'da yine düşebilir.
+
+**İlk yapılacak:** kullanıcı Güncelle'ye basıp 2.18'i kursun, sonra: pano görünümü, AirPlay'e geçince kaldığı yerden devam, ana ekrana dönünce PiP açılmaması, Freestyle'da MKV (H.264 ve HEVC ayrı ayrı).
 
 ## 7. Mac servisi — iPhone bağlantısı (`Fuad Player/iPhone Link/`, repoda değil, sadece Mac'te)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir, arka planda, düşük öncelik). Kurulum `Install.command`, kaldırma `Uninstall.command`.
