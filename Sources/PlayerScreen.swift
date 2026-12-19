@@ -20,6 +20,9 @@ struct PlayerScreen: View {
     @State private var pinchBase: CGFloat = 1
     @State private var suppressTap = false
     @State private var volumeFlash = false
+    /// While the volume buttons control the Mac: the phone's AirPlay volume is held here and every
+    /// button press becomes a step of the Mac's volume.
+    @State private var pinnedVolume: Float = 0.5
     @State private var volumeFlashWork: DispatchWorkItem?
     @State private var skipStreak = 0
     @State private var lastSkipSide = 0
@@ -48,12 +51,27 @@ struct PlayerScreen: View {
                 .foregroundStyle(.white.opacity(0.7))
                 .allowsHitTesting(false)
             } else if model.showsAirPlayScreen {
-                // AirPlay video: picture and subtitles are on the TV / Mac (like Infuse).
-                VStack(spacing: 10) {
-                    Image(systemName: "airplayvideo").font(.system(size: 44, weight: .light))
-                    Text("Playing on \(model.airPlayDeviceName)").font(.headline)
+                // AirPlay video: picture and subtitles are on the TV / Mac. Like Infuse, the phone shows
+                // the show's artwork (dimmed) and where it is playing.
+                GeometryReader { geo in
+                    ZStack {
+                        Color.black
+                        if let url = model.item.metadata?.backdropURL ?? model.item.metadata?.stillURL {
+                            AsyncImage(url: url) { phase in
+                                if let image = phase.image { image.resizable().scaledToFill().opacity(0.35) }
+                            }
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                        }
+                        VStack(spacing: 10) {
+                            Image(systemName: "airplayvideo").font(.system(size: 44, weight: .light))
+                            Text("Playing on \(model.airPlayDeviceName)").font(.headline)
+                        }
+                        .foregroundStyle(.white.opacity(0.75))
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
                 }
-                .foregroundStyle(.white.opacity(0.7))
+                .ignoresSafeArea()
                 .allowsHitTesting(false)
             } else {
                 // Subtitles stay where they are when the controls appear (like Infuse).
@@ -137,7 +155,7 @@ struct PlayerScreen: View {
                 VStack {
                     HStack {
                         Spacer()
-                        VolumePill(volume: volume, boost: model.volumeBoost)
+                        VolumePill(volume: volume, boost: model.volumeBoost, remoteMac: model.remoteMac)
                     }
                     Spacer()
                 }
@@ -203,7 +221,25 @@ struct PlayerScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             model.redrawPausedFrame()
         }
-        .onReceive(volume.$level.dropFirst()) { _ in
+        .onChange(of: model.remoteMac) { mac in
+            guard let mac else { return }
+            // Mac receiving AirPlay with Fuad Mac Remote: hold the phone's volume where it is (away from
+            // the ends, so both buttons still register) and send the presses to the Mac.
+            MacRemote.shared.refresh(mac)
+            var level = volume.level
+            if level > 0.94 { level = 0.9375 } else if level < 0.06 { level = 0.0625 }
+            pinnedVolume = level
+            if level != volume.level { SystemVolume.set(level) }
+            model.showToast("Buttons and swipes now control \(mac)")
+        }
+        .onReceive(volume.$level.dropFirst()) { level in
+            if let mac = model.remoteMac, dragMode != .volume {
+                let delta = level - pinnedVolume
+                guard abs(delta) > 0.01 else { return } // our own reset back to the pinned level
+                let steps = Int((delta / 0.0625).rounded())
+                MacRemote.shared.stepVolume(steps != 0 ? steps : (delta > 0 ? 1 : -1), on: mac)
+                SystemVolume.set(pinnedVolume)
+            }
             guard dragMode != .volume else { return }
             withAnimation(.easeOut(duration: 0.15)) { volumeFlash = true }
             volumeFlashWork?.cancel()
@@ -321,10 +357,10 @@ struct PlayerScreen: View {
                 model.beginScrubbing()
             } else if value.startLocation.x < size.width / 2 {
                 dragMode = .brightness
-                dragStartValue = Double(UIScreen.main.brightness)
+                dragStartValue = model.remoteMac != nil ? (MacRemote.shared.brightness ?? 0.5) : Double(UIScreen.main.brightness)
             } else {
                 dragMode = .volume
-                dragStartValue = Double(AVAudioSession.sharedInstance().outputVolume)
+                dragStartValue = model.remoteMac != nil ? (MacRemote.shared.volume ?? 0.5) : Double(AVAudioSession.sharedInstance().outputVolume)
             }
         }
         switch dragMode {
@@ -341,12 +377,22 @@ struct PlayerScreen: View {
                       previewTime: seekTarget)
         case .brightness:
             let level = clamp(dragStartValue - Double(value.translation.height) / Double(size.height) * 1.3)
-            model.brightness = level
-            hud = HUD(icon: "sun.max.fill", title: "Brightness", level: level)
+            if let mac = model.remoteMac {
+                MacRemote.shared.setBrightness(level, on: mac)
+                hud = HUD(icon: "sun.max.fill", title: "Mac Brightness", level: level)
+            } else {
+                model.brightness = level
+                hud = HUD(icon: "sun.max.fill", title: "Brightness", level: level)
+            }
         case .volume:
             let level = clamp(dragStartValue - Double(value.translation.height) / Double(size.height) * 1.3)
-            SystemVolume.set(Float(level))
-            hud = HUD(icon: level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill", title: "Volume", level: level)
+            if let mac = model.remoteMac {
+                MacRemote.shared.setVolume(level, on: mac)
+                hud = HUD(icon: level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill", title: "Mac Volume", level: level)
+            } else {
+                SystemVolume.set(Float(level))
+                hud = HUD(icon: level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill", title: "Volume", level: level)
+            }
         default:
             break
         }
@@ -425,8 +471,8 @@ private struct PlayerControls: View {
                         let group = anchor.map { proxy[$0] }
                         let bottomGap = group.map { proxy.size.height - $0.minY + 10 } ?? 110
                         let trailingGap = group.map { proxy.size.width - $0.maxX } ?? side
-                        let topLimit: CGFloat = (landscape ? 22 : 8) + 40 + 10
-                        let available = max(200, proxy.size.height - bottomGap - topLimit)
+                        let topLimit: CGFloat = (landscape ? 22 : 8) + 40 + 8
+                        let available = max(170, proxy.size.height - bottomGap - topLimit)
                         let width = landscape
                             ? min(380, max(300, proxy.size.width * 0.32))
                             : min(360, proxy.size.width - 2 * side)
@@ -467,7 +513,7 @@ private struct PlayerControls: View {
                     .frame(height: 40)
                     .glassCapsule()
             }
-            VolumePill(volume: volume, boost: model.volumeBoost)
+            VolumePill(volume: volume, boost: model.volumeBoost, remoteMac: model.remoteMac)
         }
     }
 
@@ -506,7 +552,7 @@ private struct PlayerControls: View {
                             .foregroundStyle(.white.opacity(0.75))
                             .lineLimit(1)
                     }
-                    Text(model.item.media.title)
+                    Text(model.item.displayTitle)
                         .font(.system(size: 22, weight: .bold))
                         .lineLimit(1)
                 }
@@ -528,7 +574,7 @@ private struct PlayerControls: View {
 
     private var subtitleLine: String? {
         var parts: [String] = []
-        if let detail = model.item.media.detail {
+        if let detail = model.item.displayDetail {
             parts.append(detail)
         } else {
             if !model.item.folder.isEmpty { parts.append((model.item.folder as NSString).lastPathComponent) }
@@ -850,15 +896,26 @@ struct CircleButton: View {
 struct VolumePill: View {
     @ObservedObject var volume: VolumeObserver
     let boost: Int
+    /// The Mac receiving AirPlay (Fuad Mac Remote): show and set its volume instead.
+    var remoteMac: String?
+    @ObservedObject private var remote = MacRemote.shared
 
     var body: some View {
+        let onMac = remoteMac != nil
+        let level = onMac ? (remote.volume ?? 0.5) : Double(volume.level)
+        let silent = level == 0 || (onMac && remote.muted)
         HStack(spacing: 12) {
-            Text("\(Int((volume.level * 100).rounded()))%" + (boost > 0 ? "+" : ""))
+            if onMac {
+                Image(systemName: "laptopcomputer").font(.system(size: 15, weight: .medium))
+            }
+            Text("\(Int((level * 100).rounded()))%" + (boost > 0 && !onMac ? "+" : ""))
                 .font(.system(size: 16, weight: .medium).monospacedDigit())
                 .frame(minWidth: 44, alignment: .leading)
-            ThinSlider(value: Double(volume.level)) { SystemVolume.set(Float($0)) }
-                .frame(width: 120, height: 30)
-            Image(systemName: volume.level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+            ThinSlider(value: level) { value in
+                if let remoteMac { MacRemote.shared.setVolume(value, on: remoteMac) } else { SystemVolume.set(Float(value)) }
+            }
+            .frame(width: 120, height: 30)
+            Image(systemName: silent ? "speaker.slash.fill" : "speaker.wave.2.fill")
                 .font(.system(size: 15, weight: .medium))
                 .frame(width: 22)
         }

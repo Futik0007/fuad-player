@@ -86,7 +86,9 @@ final class PlayerModel: ObservableObject {
     // AirPlay: KSPlayer's FFmpeg engine can only send sound over AirPlay, so files AVPlayer can open
     // are switched to the AVPlayer engine while an AirPlay route is active (picture + sound on the TV).
     @Published private(set) var engineToken = 0
-    @Published private(set) var airPlayActive = false
+    @Published private(set) var airPlayActive = false {
+        didSet { if airPlayActive { MacRemote.shared.startBrowsing() } }
+    }
     /// While AirPlay is active for an MKV, playback uses an MP4 copy made by `Remuxer`.
     @Published private(set) var playbackURL: URL?
     @Published private(set) var airPlayProgress: Double?
@@ -97,6 +99,8 @@ final class PlayerModel: ObservableObject {
 
     var currentURL: URL { playbackURL ?? item.url }
     private var routeObserver: NSObjectProtocol?
+    private var metadataSink: AnyCancellable?
+    private var remoteSink: AnyCancellable?
     private var externalObserver: AnyCancellable?
     @Published private(set) var onExternalDisplay = false
 
@@ -138,6 +142,14 @@ final class PlayerModel: ObservableObject {
         KSOptions.canBackgroundPlay = s.backgroundPlayback
         KSOptions.canStartPictureInPictureAutomaticallyFromInline = s.autoPiP
         applyAudioFilters()
+        // Online show / episode names and artwork (they may arrive while the video plays).
+        MetadataStore.shared.lookUp(playlist)
+        metadataSink = MetadataStore.shared.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.objectWillChange.send() }
+        }
+        remoteSink = MacRemote.shared.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.objectWillChange.send() }
+        }
         // AirPlay detection: the audio route says whether sound goes to an AirPlay device.
         routeObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.checkAirPlayRoute() }
@@ -527,8 +539,17 @@ final class PlayerModel: ObservableObject {
     /// The picture (and its subtitles) is on an AirPlay screen; the phone only has the controls.
     var showsAirPlayScreen: Bool { airPlayActive && player is KSAVPlayer && !airPlaySoundOnly }
 
+    /// The Mac receiving our AirPlay, when Fuad Mac Remote runs on it: then the volume buttons,
+    /// the volume slider and the swipes control the Mac's volume and brightness.
+    var remoteMac: String? {
+        airPlayActive ? MacRemote.shared.mac(named: airPlayDeviceName) : nil
+    }
+
     var airPlayDeviceName: String {
-        AVAudioSession.sharedInstance().currentRoute.outputs.first { $0.portType == .airPlay }?.portName ?? "AirPlay"
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        let local: [AVAudioSession.Port] = [.builtInSpeaker, .builtInReceiver, .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE]
+        let port = outputs.first { $0.portType == .airPlay } ?? outputs.first { !local.contains($0.portType) }
+        return port?.portName ?? "AirPlay"
     }
 
     static func displayName(_ info: any SubtitleInfo) -> String {
@@ -835,8 +856,7 @@ final class PlayerModel: ObservableObject {
         let center = MPNowPlayingInfoCenter.default()
         var info = center.nowPlayingInfo ?? [:]
         if full {
-            let media = item.media
-            info[MPMediaItemPropertyTitle] = media.detail.map { "\(media.title) · \($0)" } ?? media.title
+            info[MPMediaItemPropertyTitle] = item.displayDetail.map { "\(item.displayTitle) · \($0)" } ?? item.displayTitle
             info[MPMediaItemPropertyAlbumTitle] = item.folder.isEmpty ? "Fuad Player" : (item.folder as NSString).lastPathComponent
             info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.video.rawValue
             if let image = ThumbnailCache.shared.image(for: item) {

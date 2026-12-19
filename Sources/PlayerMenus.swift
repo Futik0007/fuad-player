@@ -14,8 +14,10 @@ struct QuickMenu: View {
 
     enum Section { case boost, speed, audio, subtitles }
 
-    private var rowHeight: CGFloat { min(54, max(40, (maxHeight - 14) / 5)) }
-    private var panelHeight: CGFloat { min(maxHeight, rowHeight * 5 + 14) }
+    /// Five rows + four dividers + vertical padding always fit in `maxHeight` (no minimum that could
+    /// push the last row out of the panel on a short landscape screen).
+    private var rowHeight: CGFloat { max(30, min(54, (maxHeight - 18) / 5)) }
+    private var panelHeight: CGFloat { rowHeight * 5 + 18 }
     private let corner: CGFloat = 30
 
     var body: some View {
@@ -214,7 +216,7 @@ struct EpisodesPanel: View {
                                     .opacity(entry == model.item ? 1 : 0)
                                     .frame(width: 14)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("\(index + 1). \(entry.media.short)").font(.subheadline.weight(.semibold)).lineLimit(2)
+                                    Text("\(index + 1). \(entry.episodeLine)").font(.subheadline.weight(.semibold)).lineLimit(2)
                                     Text(entry.size.fileSizeText).font(.caption).foregroundStyle(.white.opacity(0.55))
                                 }
                                 Spacer()

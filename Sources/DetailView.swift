@@ -30,13 +30,25 @@ struct VideoDetailView: View {
             VStack(alignment: .leading, spacing: 18) {
                 ZStack(alignment: .bottomLeading) {
                     ThumbnailView(item: item, cornerRadius: 0)
+                        .overlay {
+                            // Online backdrop (like Infuse) over the video frame once it has loaded.
+                            if let url = item.metadata?.backdropURL ?? item.metadata?.stillURL {
+                                AsyncImage(url: url) { phase in
+                                    if let image = phase.image {
+                                        image.resizable().scaledToFill().transition(.opacity)
+                                    }
+                                }
+                                .clipped()
+                            }
+                        }
+                        .clipped()
                     LinearGradient(colors: [.clear, Color(.systemBackground)], startPoint: .center, endPoint: .bottom)
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(item.media.title).font(.title2.weight(.bold))
-                        if let detail = item.media.detail { Text(detail).font(.headline).foregroundStyle(.secondary) }
+                        Text(item.displayTitle).font(.title2.weight(.bold))
+                        if let detail = item.displayDetail { Text(detail).font(.headline).foregroundStyle(.secondary) }
                         Text(metaLine(item, info: info))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -93,6 +105,10 @@ struct VideoDetailView: View {
                         actionButton("trash") { confirmDelete = true }
                     }
                     .foregroundStyle(.primary)
+
+                    if let meta = item.metadata {
+                        overviewSection(meta)
+                    }
                 }
                 .padding(.horizontal)
 
@@ -112,7 +128,7 @@ struct VideoDetailView: View {
                                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                                                             .stroke(sibling == item ? Color.orange : .clear, lineWidth: 2)
                                                     )
-                                                Text("\(index + 1). \(sibling.media.short)")
+                                                Text("\(index + 1). \(sibling.episodeLine)")
                                                     .font(.caption.weight(.semibold))
                                                     .lineLimit(2)
                                             }
@@ -181,6 +197,31 @@ struct VideoDetailView: View {
                 dismiss()
             }
         }
+    }
+
+    /// Overview, genres, rating and air date from the online lookup (like Infuse's detail page).
+    private func overviewSection(_ meta: MediaMetadata) -> some View {
+        var facts: [String] = []
+        if !meta.genres.isEmpty { facts.append(meta.genres.prefix(3).joined(separator: ", ")) }
+        if let rating = meta.rating { facts.append(String(format: "★ %.1f", rating)) }
+        if let date = meta.airDate, !date.isEmpty { facts.append(date) }
+        if let runtime = meta.runtime, runtime > 0 { facts.append("\(runtime) min") }
+        return VStack(alignment: .leading, spacing: 8) {
+            if let overview = meta.overview {
+                Text(overview).font(.subheadline)
+            }
+            if !facts.isEmpty {
+                Text(facts.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
+            }
+            if let show = meta.showOverview, meta.episodeTitle != nil, show != meta.overview {
+                DisclosureGroup("About \(meta.title)") {
+                    Text(show).font(.subheadline).foregroundStyle(.secondary).padding(.top, 4)
+                }
+                .font(.subheadline.weight(.semibold))
+            }
+            Text("Information from \(meta.source)").font(.caption2).foregroundStyle(.tertiary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func metaLine(_ item: VideoItem, info: MediaInfo?) -> String {

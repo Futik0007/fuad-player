@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -80,7 +81,11 @@ final class Library: ObservableObject {
     let documents: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     private let progressKey = "watchProgress.v1"
 
+    /// Online names / artwork arrive later: redraw library screens when they do.
+    private var metadataSink: AnyCancellable?
+
     init() {
+        metadataSink = MetadataStore.shared.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         if let raw = UserDefaults.standard.string(forKey: "sort"), let s = LibrarySort(rawValue: raw) {
             sort = s
         }
@@ -144,6 +149,7 @@ final class Library: ObservableObject {
                 self.items = found
                 self.folders = dirs
                 self.applySort()
+                MetadataStore.shared.lookUp(found)
                 if foldersChanged || self.watchers.isEmpty { self.startWatching() }
             }
         }
