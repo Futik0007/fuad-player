@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.25** (commit `317594b`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.27** (commit `41a02ac`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -33,6 +33,7 @@ Tarih: 19 Aralık 2026 · Son sürüm: **2.25** (commit `317594b`) · Dil: kulla
 | MacRemote.swift | Mac Remote istemcisi (Bonjour + TCP), Mac ses/parlaklık |
 | AirPlayServer.swift | AirPlay kopyasını Wi-Fi'da HTTP ile sunan mini sunucu |
 | SubtitleTranslation.swift | Altyazı çıkarma (FFmpeg) + Apple Translation ile çeviri |
+| HLS.swift | AirPlay için istek üzerine HLS (MPEG-TS segment, WebVTT, ADTS) |
 
 ## 4. Önemli teknik tuzaklar (KSPlayer)
 - `KSVideoPlayer`'a **`.id(...)` koyma**: görünüm yeniden yaratılınca eski coordinator yeni oynatıcıyı sıfırlıyor ve video donuyor (2.15'te düzeltildi). Motor değişimi `playerLayer.set(url:options:)` ile yerinde yapılıyor (`switchEngine`).
@@ -97,6 +98,13 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - **2.24: `AirPlayServer.swift`** — kopya artık telefonun Wi-Fi IP'sinde küçük bir HTTP sunucusundan veriliyor (`http://<ip>:<port>/<uuid>.mp4`, GET/HEAD + Range, NWListener). AVPlayer'a dosya yolu yerine bu adres veriliyor, böylece TV videoyu kendisi çekiyor (Infuse da böyle yapıyor). Info.plist'e `NSAppTransportSecurity` (NSAllowsLocalNetworking, NSAllowsArbitraryLoadsForMedia) eklendi, yerel ağ izni metni güncellendi. Kapatınca sunucu duruyor. **Freestyle'da henüz test edilmedi.** Bu da işe yaramazsa sıradaki adım: HLS (fMP4/TS segmentleri) sunmak.
 - **2.25 TMDB:** kullanıcı kendi TMDB hesabını açıp v3 API Key aldı. Anahtar **repoya konmadı**; Ayarlar → General → "TMDB API Key" alanına (`AppSettings.tmdbKey`, UserDefaults) kullanıcı yapıştıracak. Anahtar varsa `Metadata.swift` önce TMDB'yi deniyor (search/tv + tv/{id}?append=content_ratings,images,credits + season; search/movie + movie/{id}), olmazsa TVmaze/iTunes. Yeni alanlar: `logoURL`, `contentRating`, `cast`. Detay sayfasında logo, yaş sınırı, "TMDB 82%", oyuncular ve bölüm görselleri; TMDB atıf metni var. Anahtar değişince `sourceChanged()` her şeyi yeniden arıyor.
 - **2.25 altyazı çevirisi:** `SubtitleTranslation.swift` — FFmpeg ile seçili (ya da ilk) metin altyazının tamamı çıkarılıyor (`SubtitleExtractor`, diğer akışlar AVDISCARD_ALL), Apple Translation (iOS 18+, `.translationTask` için `TranslationHost` görünümü) ile 150'lik gruplar halinde çevriliyor, `CueSubtitle` olarak ekleniyor. Önbellek: `Caches/Translations/<item>-<track>.<lang>.json`. Menü: Subtitles → "Translate…" → dil listesi (Almanca, Türkçe…). AirPlay kopya modunda kapalı (orada iOS'un kendi çevirileri var). Motor değişince son çeviri geri yükleniyor. Telefonda test edilmedi.
+
+## 6h. 2.26–2.27 (19 Aralık 23:15)
+- **Freestyle çalıştı** (2.24/2.25 HTTP sunucusuyla). Kullanıcıya göre Infuse o sırada Freestyle'da çalışmayı bıraktı, bizimki çalıştı. Ama 2.25'te mov_text altyazıları TV'de görünmüyordu.
+- **2.26 `HLS.swift`:** AirPlay artık önceden kopya yapmıyor. `HLSSession` (yalnızca H.264): dosyanın indeksinden (MKV Cues, ilk seek'te okunuyor; yoksa video paketleri taranıyor) ~4 sn'lik anahtar kare segmentleri çıkarılıyor. `AirPlayServer`, `/hls/<token>/master.m3u8`, `video.m3u8`, `segN.ts` (istenince FFmpeg ile MPEG-TS, `mpegts_copyts`, zaman damgaları +10 sn kaydırılmış), `subN.m3u8`/`subN.vtt` (tüm altyazı tek WebVTT, `X-TIMESTAMP-MAP=MPEGTS:900000`) sunuyor. Ses: stereo AAC kopyalanıyor, diğerleri `AudioTranscoder(startSample:)` ile 1024-örnek ızgarasına hizalı AAC. Derlemede ADTS muxer yok, bu yüzden `ADTSHeader` başlıkları elle yazıyor ve extradata siliniyor. MP4/MOV dosyaları doğrudan HTTP'den. HEVC, indeks yok ya da alıcı reddetti → `hlsUnsupportedItems` → eski MP4 kopyası (sonra altyazısız kopya). **Henüz test edilmedi:** HLS'nin Samsung'da çalışıp çalışmadığı ve WebVTT altyazının TV'de görünüp görünmediği.
+- 2.26 arayüz: hızlı menü Infuse gibi (satır başlığı = mevcut ses/altyazı adı, satıra dokununca liste yerinde açılıyor, panel yukarı büyüyor, genişlik ekranın %29'u). Gelişmiş Seçenekler: düz siyah, tam genişlik satırlar, `ChoiceList` alt sayfaları, altta yüzen kapsül sekme çubuğu (Video/Audio/Subtitles; "More" içerikleri Video'ya taşındı).
+- 2.27: Volume Boost satırı geri geldi (Infuse'da da var: "+50%" başlığıyla). AirPlay sırasında ses adı dosyadaki orijinal ad (`audioTitle`, `airPlaySourceAudioName`), "English – AAC" değil. Kopya/HLS altyazıları kendi adlarını koruyor; iOS'un dosyada zaten olan diller için ürettiği çeviriler gizleniyor. S2E2 dosyasında 4 gömülü altyazı var (Russian ×2, English ×2).
+- Pil: kullanıcının ekran görüntüsünde Fuad Player %12/29 dk, Infuse %1/3 dk. Dakika başına benzer (0.41 ve ~0.33). Büyük tüketim AirPlay kopyasından geliyordu (4 GB okuma + iki kez yazma); HLS bunu kaldırıyor. KSPlayer'ın display link'i zaten video fps'ine bağlı.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
