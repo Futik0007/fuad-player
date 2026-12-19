@@ -52,7 +52,7 @@ final class HLSSession: @unchecked Sendable {
     private let lock = NSLock()
     private var cache: [Int: Data] = [:]
     private var cacheOrder: [Int] = []
-    private var vttCache: [Int32: Data] = [:]
+    private var cueCache: [Int32: [SubtitleCue]] = [:]
 
     private init(source: URL, duration: Double, segments: [Segment], videoStream: Int32, audioStream: Int32?,
                  copyAudio: Bool, subtitles: [Subtitle], codecs: String, bandwidth: Int, resolution: String?)
@@ -179,10 +179,15 @@ final class HLSSession: @unchecked Sendable {
         if name.hasPrefix("seg"), name.hasSuffix(".ts"), let n = Int(name.dropFirst(3).dropLast(3)), n >= 0, n < segments.count {
             return (try? segment(n)).map { ($0, "video/mp2t") }
         }
-        if name.hasPrefix("sub"), let dot = name.firstIndex(of: "."), let i = Int(name[name.index(name.startIndex, offsetBy: 3) ..< dot]),
-           i >= 0, i < subtitles.count {
-            if name.hasSuffix(".m3u8") { return (Data(subtitlePlaylist(i).utf8), playlist) }
-            if name.hasSuffix(".vtt") { return (vtt(i), "text/vtt") }
+        // sub<i>.m3u8, sub<i>_<n>.vtt (subtitle pieces line up with the video segments)
+        if name.hasPrefix("sub"), let dot = name.firstIndex(of: ".") {
+            let parts = name[name.index(name.startIndex, offsetBy: 3) ..< dot].split(separator: "_")
+            if let i = parts.first.flatMap({ Int($0) }), i >= 0, i < subtitles.count {
+                if name.hasSuffix(".m3u8") { return (Data(subtitlePlaylist(i).utf8), playlist) }
+                if name.hasSuffix(".vtt"), parts.count == 2, let n = Int(parts[1]), n >= 0, n < segments.count {
+                    return (vtt(i, segment: n), "text/vtt")
+                }
+            }
         }
         return nil
     }
@@ -215,35 +220,44 @@ final class HLSSession: @unchecked Sendable {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /// Same segments as the video: TVs (Samsung …) don't read one WebVTT file for the whole episode.
     private func subtitlePlaylist(_ i: Int) -> String {
-        [
-            "#EXTM3U", "#EXT-X-VERSION:4", "#EXT-X-TARGETDURATION:\(Int(duration.rounded(.up)))",
-            "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD",
-            String(format: "#EXTINF:%.3f,", duration), "sub\(i).vtt", "#EXT-X-ENDLIST",
-        ].joined(separator: "\n") + "\n"
+        let target = Int((segments.map { $0.end - $0.start }.max() ?? 4).rounded(.up))
+        var lines = ["#EXTM3U", "#EXT-X-VERSION:4", "#EXT-X-TARGETDURATION:\(target)", "#EXT-X-MEDIA-SEQUENCE:0",
+                     "#EXT-X-PLAYLIST-TYPE:VOD"]
+        for (n, segment) in segments.enumerated() {
+            lines.append(String(format: "#EXTINF:%.3f,", segment.end - segment.start))
+            lines.append("sub\(i)_\(n).vtt")
+        }
+        lines.append("#EXT-X-ENDLIST")
+        return lines.joined(separator: "\n") + "\n"
     }
 
-    /// The whole subtitle track as one WebVTT file, mapped onto the shifted MPEG-TS timestamps.
-    private func vtt(_ i: Int) -> Data {
+    /// The cues shown during one segment, as WebVTT mapped onto the shifted MPEG-TS timestamps.
+    private func vtt(_ i: Int, segment n: Int) -> Data {
         let streamIndex = subtitles[i].stream
         lock.lock()
-        if let cached = vttCache[streamIndex] { lock.unlock(); return cached }
+        var cues = cueCache[streamIndex]
         lock.unlock()
-        let cues = (try? SubtitleExtractor.extract(from: source, stream: streamIndex)) ?? []
+        if cues == nil {
+            let all = (try? SubtitleExtractor.extract(from: source, stream: streamIndex)) ?? []
+            lock.lock()
+            cueCache[streamIndex] = all
+            lock.unlock()
+            cues = all
+        }
         func clock(_ t: Double) -> String {
             let ms = Int((max(0, t) * 1000).rounded())
             return String(format: "%02d:%02d:%02d.%03d", ms / 3_600_000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000)
         }
+        let segment = segments[n]
         var text = "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:\(Int(Self.offset * 90000)),LOCAL:00:00:00.000\n\n"
-        for cue in cues {
+        for cue in cues ?? [] where cue.end > segment.start && cue.start < segment.end {
             let body = cue.text.replacingOccurrences(of: "-->", with: "→").replacingOccurrences(of: "\n\n", with: "\n")
-            text += "\(clock(cue.start)) --> \(clock(cue.end))\n\(body)\n\n"
+            // Centred explicitly: Samsung TVs otherwise put AirPlay subtitles on the left.
+            text += "\(clock(cue.start)) --> \(clock(cue.end)) line:90% position:50% align:center\n\(body)\n\n"
         }
-        let data = Data(text.utf8)
-        lock.lock()
-        vttCache[streamIndex] = data
-        lock.unlock()
-        return data
+        return Data(text.utf8)
     }
 
     // MARK: - One segment

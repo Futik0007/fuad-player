@@ -1071,6 +1071,13 @@ final class PlayerModel: ObservableObject {
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         rows.append(("App", "\(version) (\(build))"))
         rows.append(("Show info", MetadataStore.shared.status(for: item)))
+        if airPlayActive {
+            let mode: String
+            if usingHLS { mode = "HLS stream" } else if playbackURL?.scheme == "http" {
+                mode = canAirPlayVideo ? "file over Wi-Fi" : (Self.plainAirPlayItems.contains(item.id) ? "MP4 copy (no subtitles)" : "MP4 copy")
+            } else if playbackURL != nil { mode = "MP4 copy (file)" } else { mode = airPlaySoundOnly ? "sound only" : "preparing…" }
+            rows.append(("AirPlay", mode + " · \(airPlayDeviceName)"))
+        }
         if let airPlayError { rows.append(("AirPlay error", airPlayError)) }
         return rows
     }
@@ -1346,7 +1353,10 @@ final class PlayerModel: ObservableObject {
               let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
         copySubtitleGroup = group
         var counts: [String: Int] = [:]
-        copySubtitles = group.options.enumerated().map { index, option in
+        // iOS adds a "forced only" twin for every subtitle track ("English 2"): list the real ones.
+        let forcedOnly = AVMediaCharacteristic.containsOnlyForcedSubtitles
+        copySubtitles = group.options.enumerated().compactMap { index, option -> CopySubtitle? in
+            if option.hasMediaCharacteristic(forcedOnly) { return nil }
             let tag = option.extendedLanguageTag ?? option.locale?.identifier
             let language = tag.map { SubtitleMemory.normalize(String($0.prefix(3)).replacingOccurrences(of: "-", with: "")) }
             // iOS 27 adds subtitles translated on the device from the English track ("… Translated").
