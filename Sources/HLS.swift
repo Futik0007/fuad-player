@@ -172,9 +172,13 @@ final class HLSSession: @unchecked Sendable {
     func response(for name: String) -> (Data, String)? {
         let playlist = "application/vnd.apple.mpegurl"
         switch name {
-        case "master.m3u8": return (Data(masterPlaylist().utf8), playlist)
+        case "master.m3u8": return (Data(masterPlaylist(subtitle: nil).utf8), playlist)
         case "video.m3u8": return (Data(mediaPlaylist().utf8), playlist)
         default: break
+        }
+        // master_s<i>.m3u8: the same stream with subtitle i as its only (default) subtitle.
+        if name.hasPrefix("master_s"), name.hasSuffix(".m3u8"), let i = Int(name.dropFirst(8).dropLast(5)), i >= 0, i < subtitles.count {
+            return (Data(masterPlaylist(subtitle: i).utf8), playlist)
         }
         if name.hasPrefix("seg"), name.hasSuffix(".ts"), let n = Int(name.dropFirst(3).dropLast(3)), n >= 0, n < segments.count {
             return (try? segment(n)).map { ($0, "video/mp2t") }
@@ -192,17 +196,29 @@ final class HLSSession: @unchecked Sendable {
         return nil
     }
 
-    private func masterPlaylist() -> String {
+    /// Playlist name for a stream with this subtitle on (nil: no subtitles).
+    static func masterName(subtitle: Int?) -> String {
+        subtitle.map { "master_s\($0).m3u8" } ?? "master.m3u8"
+    }
+
+    /// TVs and the Mac ignore subtitle changes sent while playing and often never turn on a
+    /// non-default one, so the chosen subtitle is the stream's only one, marked default.
+    private func masterPlaylist(subtitle: Int?) -> String {
         var lines = ["#EXTM3U", "#EXT-X-VERSION:4", "#EXT-X-INDEPENDENT-SEGMENTS"]
-        for (i, sub) in subtitles.enumerated() {
+        if let i = subtitle {
+            let sub = subtitles[i]
             var attributes = "TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"\(sub.name.replacingOccurrences(of: "\"", with: "'"))\""
-            if let language = sub.language { attributes += ",LANGUAGE=\"\(language)\"" }
-            attributes += ",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI=\"sub\(i).m3u8\""
+            if let language = sub.language {
+                // HLS wants "ru" / "en", MKV has "rus" / "eng".
+                let code = Locale.LanguageCode(language).identifier(.alpha2) ?? language
+                attributes += ",LANGUAGE=\"\(code)\""
+            }
+            attributes += ",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI=\"sub\(i).m3u8\""
             lines.append("#EXT-X-MEDIA:" + attributes)
         }
         var info = "#EXT-X-STREAM-INF:BANDWIDTH=\(bandwidth),CODECS=\"\(codecs)\""
         if let resolution { info += ",RESOLUTION=\(resolution)" }
-        if !subtitles.isEmpty { info += ",SUBTITLES=\"subs\"" }
+        if subtitle != nil { info += ",SUBTITLES=\"subs\"" }
         lines.append(info)
         lines.append("video.m3u8")
         return lines.joined(separator: "\n") + "\n"
@@ -255,7 +271,7 @@ final class HLSSession: @unchecked Sendable {
         for cue in cues ?? [] where cue.end > segment.start && cue.start < segment.end {
             let body = cue.text.replacingOccurrences(of: "-->", with: "→").replacingOccurrences(of: "\n\n", with: "\n")
             // Centred explicitly: Samsung TVs otherwise put AirPlay subtitles on the left.
-            text += "\(clock(cue.start)) --> \(clock(cue.end)) line:90% position:50% align:center\n\(body)\n\n"
+            text += "\(clock(cue.start)) --> \(clock(cue.end)) align:center\n\(body)\n\n"
         }
         return Data(text.utf8)
     }

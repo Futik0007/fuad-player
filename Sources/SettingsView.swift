@@ -69,6 +69,10 @@ private struct PlaybackSettings: View {
                 Picker("Backward Skip", selection: $s.backwardSkip) {
                     ForEach(AppSettings.skipChoices, id: \.self) { Text("\($0) seconds").tag($0) }
                 }
+                Picker("Lock Screen Buttons", selection: $s.lockScreenEpisodes) {
+                    Text("Previous / Next Episode").tag(true)
+                    Text("Skip Seconds").tag(false)
+                }
             } footer: {
                 Text("Gestures: double-tap left/right to skip, double-tap the middle to change zoom, swipe sideways to seek, swipe up/down on the left for brightness and on the right for volume, pinch to zoom.")
             }

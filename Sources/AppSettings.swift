@@ -27,6 +27,8 @@ final class AppSettings: ObservableObject {
     @Published var skipMode: SkipMode { didSet { save(skipMode.rawValue, "skipMode") } }
     @Published var forwardSkip: Int { didSet { save(forwardSkip, "forwardSkip") } }
     @Published var backwardSkip: Int { didSet { save(backwardSkip, "backwardSkip") } }
+    /// Lock Screen / Control Center: previous · next episode instead of ±10 s.
+    @Published var lockScreenEpisodes: Bool { didSet { save(lockScreenEpisodes, "lockScreenEpisodes") } }
     @Published var continuousPlayback: Bool { didSet { save(continuousPlayback, "continuousPlayback") } }
     @Published var resumePlayback: Bool { didSet { save(resumePlayback, "resumePlayback") } }
     @Published var backgroundPlayback: Bool { didSet { save(backgroundPlayback, "backgroundPlayback") } }
@@ -74,6 +76,7 @@ final class AppSettings: ObservableObject {
         skipMode = SkipMode(rawValue: d.string(forKey: "skipMode") ?? "") ?? .time
         forwardSkip = d.object(forKey: "forwardSkip") as? Int ?? 10
         backwardSkip = d.object(forKey: "backwardSkip") as? Int ?? 10
+        lockScreenEpisodes = d.object(forKey: "lockScreenEpisodes") as? Bool ?? true
         continuousPlayback = d.object(forKey: "continuousPlayback") as? Bool ?? true
         resumePlayback = d.object(forKey: "resumePlayback") as? Bool ?? true
         backgroundPlayback = d.object(forKey: "backgroundPlayback") as? Bool ?? true

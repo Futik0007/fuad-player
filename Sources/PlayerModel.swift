@@ -114,7 +114,6 @@ final class PlayerModel: ObservableObject {
     private var ticker: AnyCancellable?
     private var backgroundWork: DispatchWorkItem?
     private var lifecycleObservers: [NSObjectProtocol] = []
-    private var idleTimerOff: Bool?
     private var hideWork: DispatchWorkItem?
     private var lastSaved = Date.distantPast
     private var externalSubtitleURLs: [URL]
@@ -186,8 +185,8 @@ final class PlayerModel: ObservableObject {
     /// The screen may lock while a video plays on the TV/Mac (like Infuse); during local playback it stays on.
     private func updateIdleTimer() {
         let off = isPlaying && !airPlayActive
-        guard off != idleTimerOff else { return }
-        idleTimerOff = off
+        // KSPlayer switches it on in play(), so compare with the real value.
+        guard UIApplication.shared.isIdleTimerDisabled != off else { return }
         UIApplication.shared.isIdleTimerDisabled = off
     }
 
@@ -1093,6 +1092,11 @@ final class PlayerModel: ObservableObject {
         center.previousTrackCommand.removeTarget(nil)
         center.nextTrackCommand.isEnabled = nextItem != nil
         center.previousTrackCommand.isEnabled = previousItem != nil
+        // iOS shows ±10 s instead of previous / next whenever skipping is on, on the Lock Screen and
+        // in Control Center alike (it can't differ). Episode buttons when the setting says so.
+        let episodes = settings.lockScreenEpisodes && (nextItem != nil || previousItem != nil)
+        center.skipForwardCommand.isEnabled = !episodes
+        center.skipBackwardCommand.isEnabled = !episodes
         center.nextTrackCommand.addTarget { [weak self] _ in
             guard let self, let next = self.nextItem else { return .noSuchContent }
             self.play(next)
@@ -1284,6 +1288,10 @@ final class PlayerModel: ObservableObject {
     /// Files that can't be streamed as HLS (not H.264, no keyframes, refused): they use the MP4 copy.
     private static var hlsUnsupportedItems = Set<String>()
     private var usingHLS = false
+    /// HLS stream folder on the phone's server, its subtitles, and the one baked into the playlist.
+    private var hlsBase: URL?
+    private var hlsSubtitles: [HLSSession.Subtitle] = []
+    private var hlsSubtitle: Int?
 
     /// Picture and sound to the AirPlay device at once: MP4 / MOV files are served as they are,
     /// everything else as an HLS stream made on demand (like Infuse). The MP4 copy is the fallback.
@@ -1313,6 +1321,7 @@ final class PlayerModel: ObservableObject {
             let session = try? HLSSession.make(source: source, preferredAudio: audio)
             var url: URL?
             if let session { url = await AirPlayServer.shared.url(for: session) }
+            let subtitles = session?.subtitles ?? []
             await MainActor.run {
                 guard let self, self.airPlayActive, self.item.url == source else { return }
                 guard let url else {
@@ -1322,7 +1331,11 @@ final class PlayerModel: ObservableObject {
                 }
                 self.usingHLS = true
                 self.rememberAirPlaySubtitle()
-                self.playbackURL = url
+                let base = url.deletingLastPathComponent()
+                self.hlsBase = base
+                self.hlsSubtitles = subtitles
+                self.hlsSubtitle = self.hlsSubtitleIndex(for: self.airPlaySubtitle)
+                self.playbackURL = base.appendingPathComponent(HLSSession.masterName(subtitle: self.hlsSubtitle))
                 self.switchEngine(to: KSAVPlayer.self)
                 self.showToast("AirPlay: picture and sound on \(self.airPlayDeviceName)")
             }
@@ -1414,10 +1427,33 @@ final class PlayerModel: ObservableObject {
 
     /// The AirPlay copy carries the text subtitles as MP4 text tracks; AVPlayer shows the chosen
     /// one on the phone and on the TV. They are listed in the Subtitles menu while the copy plays.
+    private func hlsSubtitleIndex(for choice: (on: Bool, language: String?)) -> Int? {
+        guard choice.on, !hlsSubtitles.isEmpty else { return nil }
+        if let language = choice.language,
+           let i = hlsSubtitles.firstIndex(where: { $0.language.map(SubtitleMemory.normalize) == language }) {
+            return i
+        }
+        return 0
+    }
+
     private func selectCopySubtitle() async {
         guard let av = player as? KSAVPlayer, let item = av.player.currentItem,
               let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
         copySubtitleGroup = group
+        if usingHLS {
+            // The list is the file's subtitles; the stream carries only the chosen one.
+            copySubtitles = hlsSubtitles.enumerated().map { i, sub in
+                CopySubtitle(index: i, name: sub.name, language: sub.language.map(SubtitleMemory.normalize), translated: false)
+            }
+            copySubtitles.forEach { $0.isEnabled = $0.index == hlsSubtitle }
+            let option = hlsSubtitle == nil ? nil : group.options.first {
+                !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles)
+                    && !$0.hasMediaCharacteristic(AVMediaCharacteristic(rawValue: "public.machine-generated"))
+            }
+            item.select(option, in: group)
+            trackRevision += 1
+            return
+        }
         var counts: [String: Int] = [:]
         // iOS adds a "forced only" twin for every subtitle track ("English 2"): list the real ones.
         let forcedOnly = AVMediaCharacteristic.containsOnlyForcedSubtitles
@@ -1447,6 +1483,18 @@ final class PlayerModel: ObservableObject {
     }
 
     private func selectCopySubtitle(_ subtitle: CopySubtitle?) {
+        if usingHLS, let base = hlsBase {
+            // Reload the stream with the new subtitle baked in (the receiver ignores live changes).
+            let index = subtitle?.index
+            airPlaySubtitle = (subtitle != nil, subtitle?.language)
+            copySubtitles.forEach { $0.isEnabled = $0 === subtitle }
+            trackRevision += 1
+            guard index != hlsSubtitle else { return }
+            hlsSubtitle = index
+            playbackURL = base.appendingPathComponent(HLSSession.masterName(subtitle: index))
+            switchEngine(to: KSAVPlayer.self)
+            return
+        }
         guard let av = player as? KSAVPlayer, let item = av.player.currentItem, let group = copySubtitleGroup else { return }
         let option = subtitle.flatMap { $0.index < group.options.count ? group.options[$0.index] : nil }
         item.select(option, in: group)
