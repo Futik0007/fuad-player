@@ -230,7 +230,7 @@ final class HLSSession: @unchecked Sendable {
             let parts = name[name.index(name.startIndex, offsetBy: 3) ..< dot].split(separator: "_")
             if let i = parts.first.flatMap({ Int($0) }), i >= 0, i < subtitles.count {
                 if name.hasSuffix(".m3u8") { return (Data(subtitlePlaylist(i).utf8), playlist) }
-                if name.hasSuffix(".vtt"), parts.count == 2, let n = Int(parts[1]), n >= 0, n < segments.count {
+                if name.hasSuffix(".vtt"), parts.count == 2, let n = Int(parts[1]), n >= 0, n < subtitlePieceCount {
                     return (vtt(i, segment: n), "text/vtt")
                 }
             }
@@ -278,29 +278,33 @@ final class HLSSession: @unchecked Sendable {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    /// Same segments as the video: TVs (Samsung …) don't read one WebVTT file for the whole episode.
+    /// Subtitle pieces of a minute each: Samsung downloads every piece of the list from the start,
+    /// so ~50 requests instead of ~800 (faster start, less work on the phone).
+    private static let subtitlePieceLength: Double = 60
+    private var subtitlePieceCount: Int { max(1, Int((duration / Self.subtitlePieceLength).rounded(.up))) }
+
     private func subtitlePlaylist(_ i: Int) -> String {
-        let target = Int((segments.map { $0.end - $0.start }.max() ?? 4).rounded(.up))
-        var lines = ["#EXTM3U", "#EXT-X-VERSION:4", "#EXT-X-TARGETDURATION:\(target)", "#EXT-X-MEDIA-SEQUENCE:0",
-                     "#EXT-X-PLAYLIST-TYPE:VOD"]
-        for (n, segment) in segments.enumerated() {
-            lines.append(String(format: "#EXTINF:%.3f,", segment.end - segment.start))
+        var lines = ["#EXTM3U", "#EXT-X-VERSION:4", "#EXT-X-TARGETDURATION:\(Int(Self.subtitlePieceLength))",
+                     "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:VOD"]
+        for n in 0 ..< subtitlePieceCount {
+            let start = Double(n) * Self.subtitlePieceLength
+            lines.append(String(format: "#EXTINF:%.3f,", min(Self.subtitlePieceLength, max(0.1, duration - start))))
             lines.append("sub\(i)_\(n).vtt")
         }
         lines.append("#EXT-X-ENDLIST")
         return lines.joined(separator: "\n") + "\n"
     }
 
-    /// The cues shown during one segment, as WebVTT mapped onto the shifted MPEG-TS timestamps.
+    /// The cues shown during one subtitle piece, as WebVTT mapped onto the shifted MPEG-TS timestamps.
     private func vtt(_ i: Int, segment n: Int) -> Data {
         let cues = SubtitleCache.shared.cues(for: source, stream: subtitles[i].stream, timeout: 4)
         func clock(_ t: Double) -> String {
             let ms = Int((max(0, t) * 1000).rounded())
             return String(format: "%02d:%02d:%02d.%03d", ms / 3_600_000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000)
         }
-        let segment = segments[n]
+        let segment = Segment(start: Double(n) * Self.subtitlePieceLength, end: Double(n + 1) * Self.subtitlePieceLength)
         var text = "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:\(Int(Self.offset * 90000)),LOCAL:00:00:00.000\n\n"
-        for cue in cues ?? [] where cue.end > segment.start && cue.start < segment.end {
+        for cue in cues ?? [] where cue.start >= segment.start && cue.start < segment.end {
             let body = cue.text.replacingOccurrences(of: "-->", with: "→").replacingOccurrences(of: "\n\n", with: "\n")
             // Centred explicitly: Samsung TVs otherwise put AirPlay subtitles on the left.
             text += "\(clock(cue.start)) --> \(clock(cue.end)) position:50% align:center\n\(body)\n\n"
