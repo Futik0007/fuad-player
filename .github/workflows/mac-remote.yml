@@ -1,0 +1,36 @@
+name: Build Mac Remote
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mac-remote/main.swift'
+      - '.github/workflows/mac-remote.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build universal binary
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          cd mac-remote
+          swiftc -O -target arm64-apple-macos13 -o fuad-mac-remote-arm64 main.swift
+          swiftc -O -target x86_64-apple-macos13 -o fuad-mac-remote-x86_64 main.swift
+          lipo -create -output fuad-mac-remote fuad-mac-remote-arm64 fuad-mac-remote-x86_64
+          codesign --force -s - fuad-mac-remote
+          lipo -info fuad-mac-remote
+          ls -lh fuad-mac-remote
+
+      - name: Publish as "mac-remote" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete mac-remote --yes --cleanup-tag || true
+          gh release create mac-remote mac-remote/fuad-mac-remote --title "Fuad Mac Remote" --notes "Build ${GITHUB_SHA::7}. Install: see mac-remote/README.md" --latest=false

@@ -6,6 +6,9 @@ on:
     paths-ignore:
       - '**.md'
       - 'iphone-link/**'
+      - 'mac-remote/**'
+      - '.github/workflows/mac-remote.yml'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
 
 concurrency:
