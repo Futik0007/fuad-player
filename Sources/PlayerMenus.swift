@@ -1,148 +1,117 @@
 import KSPlayer
 import SwiftUI
 
-// MARK: - Quick menu (gear button): Volume Boost, Speed, Audio, Subtitles, Advanced Options
-// Infuse-style: five large rows (icon + title + value + ›), all visible without scrolling.
-// Tapping a row opens its options inside the same panel; picking an option returns to the rows.
+// MARK: - Quick menu (gear button): Playback Speed, Audio, Subtitles, Advanced Options
+// Like Infuse: four plain rows (the audio and subtitle rows show what is playing). Tapping a row
+// opens its choices in place (the panel grows upwards); choosing one closes it again.
 
 struct QuickMenu: View {
     @ObservedObject var model: PlayerModel
-    /// Panel width and the height available above the bottom button group (set by PlayerControls).
-    var width: CGFloat = 340
-    var maxHeight: CGFloat = 300
-    @State private var page: Section?
+    /// Panel width and the height it may grow to (set by PlayerControls).
+    var width: CGFloat = 280
+    var maxHeight: CGFloat = 400
+    @State private var open: Section?
 
-    enum Section { case boost, speed, audio, subtitles, translate }
+    enum Section { case speed, audio, subtitles, translate }
 
-    /// Five rows + four dividers + vertical padding always fit in `maxHeight` (no minimum that could
-    /// push the last row out of the panel on a short landscape screen).
-    private var rowHeight: CGFloat { max(30, min(54, (maxHeight - 18) / 5)) }
-    private var panelHeight: CGFloat { rowHeight * 5 + 18 }
-    private let corner: CGFloat = 30
+    private let corner: CGFloat = 32
 
     var body: some View {
         let _ = model.trackRevision
-        ZStack(alignment: .top) {
-            if let page {
-                detail(page)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+        VStack(alignment: .leading, spacing: 0) {
+            if let open {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.22)) { self.open = nil }
+                } label: {
+                    rowLabel(icon: icon(open), title: title(open), trailing: "chevron.down", bold: true)
+                }
+                Divider().overlay(.white.opacity(0.15)).padding(.vertical, 4)
+                ViewThatFits(in: .vertical) {
+                    VStack(alignment: .leading, spacing: 0) { options(open) }
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 0) { options(open) }
+                    }
+                }
+                .frame(maxHeight: max(120, maxHeight - 90))
             } else {
-                mainRows
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                row(.speed)
+                row(.audio)
+                row(.subtitles)
+                Button {
+                    model.panel = nil
+                    model.showAdvanced = true
+                } label: {
+                    rowLabel(icon: "gearshape.fill", title: "Advanced Options", trailing: nil)
+                }
             }
         }
-        .frame(width: width, height: panelHeight, alignment: .top)
-        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .frame(width: width, alignment: .leading)
         .foregroundStyle(.white)
         .glassPanel(cornerRadius: corner)
     }
 
     // MARK: Rows
 
-    private var mainRows: some View {
-        VStack(spacing: 0) {
-            navRow(.boost, icon: "speaker.wave.3.fill", title: "Volume Boost", value: model.volumeBoostText)
-            divider
-            navRow(.speed, icon: "gauge.with.dots.needle.67percent", title: "Playback Speed", value: speedText(model.speed))
-            divider
-            navRow(.audio, icon: "waveform", title: "Audio",
-                   value: model.currentAudioTrack.map(PlayerModel.trackName) ?? "None")
-            divider
-            navRow(.subtitles, icon: "captions.bubble", title: "Subtitles", value: model.selectedSubtitleName)
-            divider
-            Button {
-                model.panel = nil
-                model.showAdvanced = true
-            } label: {
-                rowLabel(icon: "gearshape", title: "Advanced Options", value: nil)
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 7)
-    }
-
-    private func navRow(_ section: Section, icon: String, title: String, value: String?) -> some View {
+    private func row(_ section: Section) -> some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.22)) { page = section }
+            withAnimation(.easeInOut(duration: 0.22)) { open = section }
         } label: {
-            rowLabel(icon: icon, title: title, value: value)
+            rowLabel(icon: icon(section), title: title(section), trailing: "chevron.right")
         }
     }
 
-    private func rowLabel(icon: String, title: String, value: String?) -> some View {
+    private func rowLabel(icon: String, title: String, trailing: String?, bold: Bool = false) -> some View {
         HStack(spacing: 14) {
             Image(systemName: icon)
-                .font(.system(size: 19, weight: .regular))
+                .font(.system(size: 20, weight: .regular))
+                .foregroundStyle(.white.opacity(0.7))
                 .frame(width: 26)
             Text(title)
-                .font(.system(size: 17, weight: .medium))
-                .lineLimit(1)
-                .layoutPriority(1)
+                .font(.system(size: 17, weight: bold ? .semibold : .regular))
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
             Spacer(minLength: 8)
-            if let value {
-                Text(value)
-                    .font(.system(size: 15))
-                    .foregroundStyle(.white.opacity(0.55))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            if let trailing {
+                Image(systemName: trailing)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.6))
             }
-            Image(systemName: "chevron.right")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.45))
         }
-        .frame(height: rowHeight)
+        .padding(.vertical, 11)
         .contentShape(Rectangle())
     }
 
-    // MARK: Option pages
+    private func icon(_ section: Section) -> String {
+        switch section {
+        case .speed: return "gauge.with.dots.needle.33percent"
+        case .audio: return "music.note"
+        case .subtitles: return "text.bubble"
+        case .translate: return "character.bubble"
+        }
+    }
 
+    /// Infuse shows the current audio / subtitle track as the row's title.
     private func title(_ section: Section) -> String {
         switch section {
-        case .boost: return "Volume Boost"
         case .speed: return "Playback Speed"
-        case .audio: return "Audio"
-        case .subtitles: return "Subtitles"
+        case .audio: return model.currentAudioTrack.map(PlayerModel.trackName) ?? "Audio"
+        case .subtitles: return model.selectedSubtitleID == nil ? "Subtitles Off" : model.selectedSubtitleName
         case .translate: return "Translate Subtitles"
         }
     }
 
-    private func detail(_ section: Section) -> some View {
-        VStack(spacing: 0) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.22)) { page = nil }
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 26)
-                    Text(title(section)).font(.system(size: 17, weight: .semibold))
-                    Spacer()
-                }
-                .frame(height: rowHeight)
-                .contentShape(Rectangle())
-            }
-            divider
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) { options(section) }
-                    .padding(.vertical, 4)
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 7)
-    }
+    // MARK: Choices
 
     @ViewBuilder
     private func options(_ section: Section) -> some View {
         switch section {
-        case .boost:
-            ForEach(AppSettings.boostChoices, id: \.self) { value in
-                option(value == 0 ? "Disabled" : "+\(value)%", selected: model.volumeBoost == value) {
-                    model.volumeBoost = value
-                }
-            }
         case .speed:
-            ForEach(AppSettings.speedChoices, id: \.self) { value in
-                option(speedText(value), selected: abs(model.speed - value) < 0.01) { model.speed = value }
+            ForEach(AppSettings.speedChoices.filter { $0 >= 0.5 && $0 <= 2 }, id: \.self) { value in
+                option(value == 1 ? "Normal" : String(format: "%gx", value), selected: abs(model.speed - value) < 0.01) {
+                    model.speed = value
+                }
             }
         case .audio:
             let tracks = model.audioTracks
@@ -165,17 +134,15 @@ struct QuickMenu: View {
             }
             if model.canTranslate {
                 option(model.translationProgress.map { "Translating… \(Int($0 * 100))%" } ?? "Translate…",
-                       selected: false, icon: "character.bubble", returns: false) {
-                    withAnimation(.easeInOut(duration: 0.22)) { page = .translate }
+                       selected: false, icon: "character.bubble", closes: false) {
+                    withAnimation(.easeInOut(duration: 0.22)) { open = .translate }
                 }
             }
-            option("Add from Files…", selected: false, icon: "plus", returns: false) {
+            option("Add from Files…", selected: false, icon: "plus", closes: false) {
                 model.panel = nil
                 model.showSubtitleImporter = true
             }
         case .translate:
-            Text("Translated on this iPhone. The first time, iOS downloads the language.")
-                .font(.footnote).foregroundStyle(.white.opacity(0.6)).padding(.vertical, 6)
             ForEach(PlayerModel.translationLanguages, id: \.code) { language in
                 option(language.name, selected: model.selectedSubtitleID == "translated-\(language.code)") {
                     model.translateSubtitles(to: language.code)
@@ -184,27 +151,21 @@ struct QuickMenu: View {
         }
     }
 
-    private var divider: some View { Divider().overlay(.white.opacity(0.15)) }
-
-    private func speedText(_ v: Double) -> String {
-        v == 1 ? "Normal" : String(format: "%gx", v)
-    }
-
-    private func option(_ title: String, selected: Bool, icon: String? = nil, returns: Bool = true,
+    private func option(_ title: String, selected: Bool, icon: String? = nil, closes: Bool = true,
                         action: @escaping () -> Void) -> some View {
         Button {
             action()
-            if returns {
-                withAnimation(.easeInOut(duration: 0.22).delay(0.12)) { page = nil }
+            if closes {
+                withAnimation(.easeInOut(duration: 0.22).delay(0.1)) { open = nil }
             }
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: icon ?? "checkmark")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 15, weight: .semibold))
                     .opacity(selected || icon != nil ? 1 : 0)
-                    .frame(width: 26)
-                Text(title).font(.system(size: 16)).lineLimit(2).multilineTextAlignment(.leading)
-                Spacer()
+                    .frame(width: 22)
+                Text(title).font(.system(size: 17)).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
             }
             .padding(.vertical, 10)
             .contentShape(Rectangle())
@@ -261,248 +222,372 @@ struct AdvancedOptionsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var tab: Tab = .video
 
+    /// Like Infuse: three tabs in a floating bar at the bottom.
     enum Tab: String, CaseIterable, Identifiable {
-        case video = "Video", audio = "Audio", subtitles = "Subtitles", more = "More"
+        case video = "Video", audio = "Audio", subtitles = "Subtitles"
         var id: String { rawValue }
         var icon: String {
             switch self {
             case .video: return "video"
             case .audio: return "speaker.wave.2"
-            case .subtitles: return "captions.bubble"
-            case .more: return "ellipsis.circle"
+            case .subtitles: return "text.bubble"
             }
         }
     }
 
     var body: some View {
         NavigationStack {
-            Form {
-                switch tab {
-                case .video: videoSection
-                case .audio: audioSection
-                case .subtitles: subtitleSection
-                case .more: moreSection
+            ZStack(alignment: .bottom) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        switch tab {
+                        case .video: videoTab
+                        case .audio: audioTab
+                        case .subtitles: subtitleTab
+                        }
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 120)
                 }
+                tabBar.padding(.bottom, 10)
             }
-            .navigationTitle(tab.rawValue)
+            .background(Color.black.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom) {
-                Picker("", selection: $tab) {
-                    ForEach(Tab.allCases) { Label($0.rawValue, systemImage: $0.icon).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 40)
-                .padding(.vertical, 8)
-                .background(.bar)
-            }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { dismiss() } label: { Image(systemName: "xmark.circle.fill").font(.title3) }
-                        .foregroundStyle(.secondary)
+                ToolbarItem(placement: .principal) {
+                    Text(tab.rawValue).font(.system(size: 22, weight: .bold))
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(Color.white.opacity(0.12)))
+                    }
+                    .foregroundStyle(.white)
                 }
             }
+            .toolbarBackground(.black, for: .navigationBar)
         }
         .preferredColorScheme(.dark)
         .tint(.orange)
     }
 
+    private var tabBar: some View {
+        HStack(spacing: 4) {
+            ForEach(Tab.allCases) { t in
+                Button {
+                    tab = t
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: t.icon).font(.system(size: 18, weight: .regular))
+                        Text(t.rawValue).font(.system(size: 16, weight: .medium))
+                    }
+                    .foregroundStyle(tab == t ? Color.orange : Color.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Capsule().fill(Color.white.opacity(tab == t ? 0.1 : 0)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(5)
+        .background(Capsule().fill(Color(white: 0.13)))
+        .overlay(Capsule().stroke(Color.white.opacity(0.08)))
+    }
+
     // MARK: Video
 
     @ViewBuilder
-    private var videoSection: some View {
-        Section {
-            HStack {
-                Image(systemName: "sun.min")
-                Slider(value: $model.brightness, in: 0 ... 1)
-                Image(systemName: "sun.max.fill")
-            }
-        } header: { Text("Brightness") }
-
-        Section {
-            Picker("Zoom Mode", selection: $model.zoomMode) {
-                ForEach(ZoomMode.allCases) { Text($0.rawValue).tag($0) }
-            }
-            if model.zoomMode == .zoom {
-                HStack {
-                    Text("Zoom")
-                    Slider(value: $model.customZoom, in: 1 ... 3)
-                    Text("\(Int(model.customZoom * 100))%").monospacedDigit().foregroundStyle(.secondary)
-                }
-            }
-            Picker("Aspect Ratio", selection: $model.aspect) {
-                ForEach(AspectOverride.allCases) { Text($0.rawValue).tag($0) }
-            }
-            Picker("Playback Speed", selection: $model.speed) {
-                ForEach(AppSettings.speedChoices, id: \.self) { v in
-                    Text(v == 1 ? "Normal" : String(format: "%gx", v)).tag(v)
-                }
-            }
+    private var videoTab: some View {
+        sectionTitle("Brightness")
+        HStack(spacing: 16) {
+            Image(systemName: "sun.min").foregroundStyle(.secondary)
+            Slider(value: $model.brightness, in: 0 ... 1)
+            Image(systemName: "sun.max").foregroundStyle(.secondary)
         }
+        .padding(.vertical, 12)
+        separator
 
         if !model.chapters.isEmpty {
-            Section {
-                ForEach(Array(model.chapters.enumerated()), id: \.offset) { index, chapter in
-                    Button {
-                        model.seek(to: chapter.start)
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Image(systemName: "checkmark").opacity(model.currentChapterIndex == index ? 1 : 0).foregroundStyle(.orange)
-                            Text(chapter.title.isEmpty ? "Chapter \(index + 1)" : chapter.title).foregroundStyle(.primary)
-                            Spacer()
-                            Text(chapter.start.clockText).monospacedDigit().foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            } header: { Text("Chapters") }
-        }
-
-        Section {
-            let info = model.videoInfo
-            ForEach(info.indices, id: \.self) { i in
-                LabeledContent(info[i].0) { Text(info[i].1).multilineTextAlignment(.trailing).font(.footnote) }
-            }
-        } header: { Text("Info") }
-    }
-
-    // MARK: More
-
-    @ViewBuilder
-    private var moreSection: some View {
-        Section {
-            Toggle(isOn: $model.nightMode) { Label("Night Mode", systemImage: "moon.stars") }
-        } footer: { Text("Softens loud scenes and lifts quiet dialogue.") }
-
-        Section {
-            Menu {
-                Button("Off") { model.setSleep(minutes: nil) }
-                ForEach(PlayerModel.sleepChoices, id: \.self) { m in
-                    Button("\(m) minutes") { model.setSleep(minutes: m) }
-                }
-                Button("End of Video") { model.setSleepAtEnd() }
-            } label: {
-                LabeledContent { Text(model.sleepText).foregroundStyle(.secondary) } label: {
-                    Label("Sleep Timer", systemImage: "moon.zzz").foregroundStyle(.primary)
-                }
-            }
-            Picker(selection: $model.loopMode) {
-                ForEach(PlayerModel.LoopMode.allCases) { Text($0.rawValue).tag($0) }
-            } label: { Label("Repeat", systemImage: "repeat") }
-            Button { model.cycleABRepeat() } label: {
-                LabeledContent { Text(model.abText).foregroundStyle(.secondary) } label: {
-                    Label("A-B Repeat", systemImage: "point.topleft.down.to.point.bottomright.curvepath").foregroundStyle(.primary)
+            link("Chapters", value: model.currentChapterIndex.map { model.chapters[$0].start.clockText } ?? "") {
+                ChoiceList(title: "Chapters", options: model.chapters.enumerated().map { index, chapter in
+                    (index, (chapter.title.isEmpty ? "Chapter \(index + 1)" : chapter.title) + "  ·  " + chapter.start.clockText)
+                }, isSelected: { $0 == model.currentChapterIndex }) { index in
+                    model.seek(to: model.chapters[index].start)
+                    dismiss()
                 }
             }
         }
-
-        Section {
-            Button {
-                dismiss()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { model.takeScreenshot() }
-            } label: { Label("Screenshot", systemImage: "camera").foregroundStyle(.primary) }
-            Toggle(isOn: $model.showStats) { Label("Playback Info", systemImage: "info.circle") }
+        link("Playback Speed", value: speedText(model.speed)) {
+            ChoiceList(title: "Playback Speed", options: AppSettings.speedChoices.map { ($0, speedText($0)) },
+                       isSelected: { abs($0 - model.speed) < 0.01 }) { model.speed = $0 }
         }
+        link("Zoom", value: model.zoomMode.rawValue) {
+            ChoiceList(title: "Zoom", options: ZoomMode.allCases.map { ($0, $0.rawValue) },
+                       isSelected: { $0 == model.zoomMode }) { model.zoomMode = $0 }
+        }
+        if model.zoomMode == .zoom {
+            HStack(spacing: 16) {
+                Text("Zoom Level").font(.system(size: 18))
+                Slider(value: $model.customZoom, in: 1 ... 3)
+                Text("\(Int(model.customZoom * 100))%").monospacedDigit().foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 14)
+            separator
+        }
+        link("Aspect Ratio", value: model.aspect.rawValue) {
+            ChoiceList(title: "Aspect Ratio", options: AspectOverride.allCases.map { ($0, $0.rawValue) },
+                       isSelected: { $0 == model.aspect }) { model.aspect = $0 }
+        }
+        link("Sleep Timer", value: model.sleepText) {
+            ChoiceList(title: "Sleep Timer",
+                       options: [(0, "Off")] + PlayerModel.sleepChoices.map { ($0, "\($0) minutes") } + [(-1, "End of Video")],
+                       isSelected: { _ in false }) { minutes in
+                switch minutes {
+                case 0: model.setSleep(minutes: nil)
+                case -1: model.setSleepAtEnd()
+                default: model.setSleep(minutes: minutes)
+                }
+            }
+        }
+        link("Repeat", value: model.loopMode.rawValue) {
+            ChoiceList(title: "Repeat", options: PlayerModel.LoopMode.allCases.map { ($0, $0.rawValue) },
+                       isSelected: { $0 == model.loopMode }) { model.loopMode = $0 }
+        }
+        action("A-B Repeat", value: model.abText) { model.cycleABRepeat() }
+        link("Playback Stats (HUD)", value: model.showStats ? "On" : "Off") {
+            ChoiceList(title: "Playback Stats (HUD)", options: [(true, "On"), (false, "Off")],
+                       isSelected: { $0 == model.showStats }) { model.showStats = $0 }
+        }
+        action("Screenshot", value: nil) {
+            dismiss()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { model.takeScreenshot() }
+        }
+        link("Video Info", value: "") { InfoList(rows: model.videoInfo) }
     }
 
     // MARK: Audio
 
     @ViewBuilder
-    private var audioSection: some View {
+    private var audioTab: some View {
         let _ = model.trackRevision
         let tracks = model.audioTracks
-        Section {
-            if tracks.isEmpty { Text("No audio tracks").foregroundStyle(.secondary) }
-            ForEach(tracks.indices, id: \.self) { i in
-                Button { model.select(audio: tracks[i]) } label: {
-                    HStack {
-                        Image(systemName: "checkmark").opacity(tracks[i].isEnabled ? 1 : 0).foregroundStyle(.orange)
-                        Text(PlayerModel.trackName(tracks[i])).foregroundStyle(.primary)
-                    }
-                }
-            }
-        } header: { Text("Audio Tracks") }
-
-        Section {
-            Picker("Volume Boost", selection: $model.volumeBoost) {
-                ForEach(AppSettings.boostChoices, id: \.self) { Text($0 == 0 ? "Disabled" : "+\($0)%").tag($0) }
-            }
-            delayRow(title: "Audio Delay", value: $model.audioDelayMs, step: 50)
-        } footer: {
-            Text("Positive delay plays the sound later, negative earlier.")
+        link("Audio Track", value: model.currentAudioTrack.map(PlayerModel.trackName) ?? "None") {
+            ChoiceList(title: "Audio Track", options: tracks.indices.map { ($0, PlayerModel.trackName(tracks[$0])) },
+                       isSelected: { tracks[$0].isEnabled }) { model.select(audio: tracks[$0]) }
         }
+        link("Volume Boost", value: model.volumeBoost == 0 ? "Off" : "+\(model.volumeBoost)%") {
+            ChoiceList(title: "Volume Boost", options: AppSettings.boostChoices.map { ($0, $0 == 0 ? "Off" : "+\($0)%") },
+                       isSelected: { $0 == model.volumeBoost }) { model.volumeBoost = $0 }
+        }
+        link("Night Mode", value: model.nightMode ? "On" : "Off") {
+            ChoiceList(title: "Night Mode", options: [(true, "On"), (false, "Off")],
+                       isSelected: { $0 == model.nightMode }, footer: "Softens loud scenes and lifts quiet dialogue.") {
+                model.nightMode = $0
+            }
+        }
+        delayRow("Audio Delay", value: $model.audioDelayMs, step: 50)
     }
 
     // MARK: Subtitles
 
     @ViewBuilder
-    private var subtitleSection: some View {
+    private var subtitleTab: some View {
         let _ = model.trackRevision
-        Section {
-            Button { model.selectSubtitle(id: nil) } label: {
-                HStack {
-                    Image(systemName: "checkmark").opacity(model.selectedSubtitleID == nil ? 1 : 0).foregroundStyle(.orange)
-                    Text("Off").foregroundStyle(.primary)
-                }
+        let infos = model.subtitleInfos
+        link("Subtitles", value: model.selectedSubtitleID == nil ? "Off" : model.selectedSubtitleName) {
+            ChoiceList(title: "Subtitles",
+                       options: [("", "Off")] + infos.map { ($0.subtitleID, PlayerModel.displayName($0)) },
+                       isSelected: { $0.isEmpty ? model.selectedSubtitleID == nil : model.selectedSubtitleID == $0 }) { id in
+                model.selectSubtitle(id: id.isEmpty ? nil : id)
             }
-            ForEach(model.subtitleInfos.map { $0.subtitleID }, id: \.self) { id in
-                if let info = model.subtitleInfos.first(where: { $0.subtitleID == id }) {
-                    Button { model.selectSubtitle(id: id) } label: {
-                        HStack {
-                            Image(systemName: "checkmark").opacity(model.selectedSubtitleID == id ? 1 : 0).foregroundStyle(.orange)
-                            Text(PlayerModel.displayName(info)).foregroundStyle(.primary)
-                        }
-                    }
-                }
-            }
-            Button {
-                dismiss()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { model.showSubtitleImporter = true }
-            } label: {
-                Label("Add Subtitle from Files…", systemImage: "plus")
-            }
-        } header: { Text("Subtitles") }
-
-        Section {
-            delayRow(title: "Subtitle Delay", value: $model.subtitleDelayMs, step: 100)
-        } footer: {
-            Text("Positive delay shows subtitles later, negative earlier.")
         }
-
-        Section {
-            Picker("Font", selection: $settings.subFont) {
-                ForEach(SubtitleFont.allCases) { Text($0.rawValue).tag($0) }
-            }
-            Picker("Size", selection: $settings.subSize) {
-                ForEach(SubtitleSize.allCases) { Text($0.rawValue).tag($0) }
-            }
-            Picker("Color", selection: $settings.subColor) {
-                ForEach(SubtitleColor.allCases) { c in
-                    Label { Text(c.rawValue) } icon: { Circle().fill(c.color).frame(width: 14, height: 14) }.tag(c)
+        if model.canTranslate {
+            link("Translate", value: model.translationProgress.map { "\(Int($0 * 100))%" } ?? "") {
+                ChoiceList(title: "Translate Subtitles", options: PlayerModel.translationLanguages.map { ($0.code, $0.name) },
+                           isSelected: { model.selectedSubtitleID == "translated-\($0)" },
+                           footer: "Translated on this iPhone. The first time, iOS downloads the language.") {
+                    model.translateSubtitles(to: $0)
                 }
             }
-            Picker("Style", selection: $settings.subStyle) {
-                ForEach(SubtitleStyle.allCases) { Text($0.rawValue).tag($0) }
-            }
-            Toggle("Bold", isOn: $settings.subBold)
-            VStack(alignment: .leading) {
-                Text("Position")
-                Slider(value: $settings.subPosition, in: -0.02 ... 0.3)
-            }
-        } header: { Text("Appearance") }
+        }
+        action("Add from Files…", value: nil) {
+            dismiss()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { model.showSubtitleImporter = true }
+        }
+        delayRow("Subtitle Delay", value: $model.subtitleDelayMs, step: 100)
+
+        sectionTitle("Appearance")
+        link("Font", value: settings.subFont.rawValue) {
+            ChoiceList(title: "Font", options: SubtitleFont.allCases.map { ($0, $0.rawValue) },
+                       isSelected: { $0 == settings.subFont }) { settings.subFont = $0 }
+        }
+        link("Size", value: settings.subSize.rawValue) {
+            ChoiceList(title: "Size", options: SubtitleSize.allCases.map { ($0, $0.rawValue) },
+                       isSelected: { $0 == settings.subSize }) { settings.subSize = $0 }
+        }
+        link("Color", value: settings.subColor.rawValue) {
+            ChoiceList(title: "Color", options: SubtitleColor.allCases.map { ($0, $0.rawValue) },
+                       isSelected: { $0 == settings.subColor }) { settings.subColor = $0 }
+        }
+        link("Style", value: settings.subStyle.rawValue) {
+            ChoiceList(title: "Style", options: SubtitleStyle.allCases.map { ($0, $0.rawValue) },
+                       isSelected: { $0 == settings.subStyle }) { settings.subStyle = $0 }
+        }
+        link("Bold", value: settings.subBold ? "On" : "Off") {
+            ChoiceList(title: "Bold", options: [(true, "On"), (false, "Off")],
+                       isSelected: { $0 == settings.subBold }) { settings.subBold = $0 }
+        }
+        HStack(spacing: 16) {
+            Text("Position").font(.system(size: 18))
+            Slider(value: $settings.subPosition, in: -0.02 ... 0.3)
+        }
+        .padding(.vertical, 14)
+        separator
     }
 
-    private func delayRow(title: String, value: Binding<Int>, step: Int) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Button { value.wrappedValue -= step } label: { Image(systemName: "minus.circle.fill").font(.title2) }
-                .buttonStyle(.borderless)
-            Text("\(value.wrappedValue) ms")
-                .monospacedDigit()
-                .frame(minWidth: 70)
-                .onTapGesture(count: 2) { value.wrappedValue = 0 }
-            Button { value.wrappedValue += step } label: { Image(systemName: "plus.circle.fill").font(.title2) }
-                .buttonStyle(.borderless)
+    // MARK: Building blocks
+
+    private var separator: some View { Divider().overlay(Color.white.opacity(0.12)) }
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.top, 22)
+            .padding(.bottom, 4)
+    }
+
+    private func rowLabel(_ title: String, value: String?, chevron: Bool) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text(title).font(.system(size: 18)).foregroundStyle(.white)
+                Spacer(minLength: 12)
+                if let value, !value.isEmpty {
+                    Text(value).font(.system(size: 17)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if chevron {
+                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.vertical, 16)
+            .contentShape(Rectangle())
+            separator
         }
+    }
+
+    private func link<Destination: View>(_ title: String, value: String, @ViewBuilder destination: @escaping () -> Destination) -> some View {
+        NavigationLink { destination() } label: { rowLabel(title, value: value, chevron: true) }
+            .buttonStyle(.plain)
+    }
+
+    private func action(_ title: String, value: String?, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) { rowLabel(title, value: value, chevron: false) }
+            .buttonStyle(.plain)
+    }
+
+    private func delayRow(_ title: String, value: Binding<Int>, step: Int) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text(title).font(.system(size: 18))
+                Spacer()
+                Button { value.wrappedValue -= step } label: { Image(systemName: "minus.circle.fill").font(.title2) }
+                    .buttonStyle(.borderless)
+                Text("\(value.wrappedValue) ms")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 76)
+                    .onTapGesture(count: 2) { value.wrappedValue = 0 }
+                Button { value.wrappedValue += step } label: { Image(systemName: "plus.circle.fill").font(.title2) }
+                    .buttonStyle(.borderless)
+            }
+            .padding(.vertical, 12)
+            separator
+        }
+    }
+
+    private func speedText(_ v: Double) -> String { v == 1 ? "Normal" : String(format: "%gx", v) }
+}
+
+/// A plain list of choices with a checkmark (Infuse style), opened from an Advanced Options row.
+private struct ChoiceList<Value>: View {
+    let title: String
+    let options: [(Value, String)]
+    let isSelected: (Value) -> Bool
+    var footer: String?
+    let choose: (Value) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    init(title: String, options: [(Value, String)], isSelected: @escaping (Value) -> Bool, footer: String? = nil,
+         choose: @escaping (Value) -> Void)
+    {
+        self.title = title
+        self.options = options
+        self.isSelected = isSelected
+        self.footer = footer
+        self.choose = choose
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(options.indices, id: \.self) { i in
+                    Button {
+                        choose(options[i].0)
+                        dismiss()
+                    } label: {
+                        VStack(spacing: 0) {
+                            HStack(spacing: 14) {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(.orange)
+                                    .opacity(isSelected(options[i].0) ? 1 : 0)
+                                    .frame(width: 22)
+                                Text(options[i].1).font(.system(size: 18)).foregroundStyle(.white)
+                                Spacer()
+                            }
+                            .padding(.vertical, 16)
+                            .contentShape(Rectangle())
+                            Divider().overlay(Color.white.opacity(0.12))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                if let footer {
+                    Text(footer).font(.footnote).foregroundStyle(.secondary).padding(.top, 12)
+                }
+            }
+            .padding(.horizontal, 28)
+            .padding(.bottom, 40)
+        }
+        .background(Color.black.ignoresSafeArea())
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Read-only rows (video information).
+private struct InfoList: View {
+    let rows: [(String, String)]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(rows.indices, id: \.self) { i in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(rows[i].0).font(.system(size: 15)).foregroundStyle(.secondary)
+                        Text(rows[i].1).font(.system(size: 17)).foregroundStyle(.white)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 12)
+                    Divider().overlay(Color.white.opacity(0.12))
+                }
+            }
+            .padding(.horizontal, 28)
+        }
+        .background(Color.black.ignoresSafeArea())
+        .navigationTitle("Video Info")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

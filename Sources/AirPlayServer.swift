@@ -12,6 +12,7 @@ final class AirPlayServer: @unchecked Sendable {
     private var listener: NWListener?
     private var port: UInt16 = 0
     private var files: [String: URL] = [:] // "/<token>.mp4" → file
+    private var sessions: [String: HLSSession] = [:] // token → HLS stream (only the current one)
 
     /// An http address for the file on this phone's Wi-Fi address, or nil (no Wi-Fi / server failed).
     func url(for file: URL) async -> URL? {
@@ -22,12 +23,22 @@ final class AirPlayServer: @unchecked Sendable {
         return URL(string: "http://\(ip):\(port)\(path)")
     }
 
+    /// An http address for an HLS stream (…/hls/<token>/master.m3u8).
+    func url(for session: HLSSession) async -> URL? {
+        guard let ip = Self.wifiAddress() else { return nil }
+        guard let port = await start() else { return nil }
+        let token = UUID().uuidString.lowercased()
+        queue.sync { sessions = [token: session] }
+        return URL(string: "http://\(ip):\(port)/hls/\(token)/master.m3u8")
+    }
+
     func stop() {
         queue.async {
             self.listener?.cancel()
             self.listener = nil
             self.port = 0
             self.files = [:]
+            self.sessions = [:]
         }
     }
 
@@ -92,6 +103,22 @@ final class AirPlayServer: @unchecked Sendable {
         let method = String(parts[0]).uppercased()
         let path = String(parts[1]).components(separatedBy: "?")[0]
         guard method == "GET" || method == "HEAD" else { return finish(connection, status: "405 Method Not Allowed") }
+        let rangeLine = lines.first { $0.lowercased().hasPrefix("range:") }
+        // HLS: /hls/<token>/<name>; pieces are made on demand, away from the server queue.
+        let pieces = path.split(separator: "/")
+        if pieces.count == 3, pieces[0] == "hls" {
+            guard let session = sessions[String(pieces[1])] else { return finish(connection, status: "404 Not Found") }
+            let name = String(pieces[2])
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self else { return }
+                guard let (body, type) = session.response(for: name) else {
+                    self.queue.async { self.finish(connection, status: "404 Not Found") }
+                    return
+                }
+                self.queue.async { self.sendData(body, type: type, method: method, rangeLine: rangeLine, on: connection) }
+            }
+            return
+        }
         guard let file = files[path],
               let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int64, size > 0,
               let handle = try? FileHandle(forReadingFrom: file)
@@ -156,6 +183,34 @@ final class AirPlayServer: @unchecked Sendable {
                 return
             }
             self?.sendBody(handle, remaining: remaining - Int64(chunk.count), on: connection)
+        })
+    }
+
+    /// A complete answer from memory (playlists, MPEG-TS segments, WebVTT), with Range support.
+    private func sendData(_ body: Data, type: String, method: String, rangeLine: String?, on connection: NWConnection) {
+        let size = Int64(body.count)
+        var start: Int64 = 0, end = size - 1, partial = false
+        if let rangeLine, let spec = rangeLine.split(separator: "=", maxSplits: 1).last?.split(separator: ",").first {
+            let bounds = spec.trimmingCharacters(in: .whitespaces).split(separator: "-", omittingEmptySubsequences: false)
+            if bounds.count == 2 {
+                if bounds[0].isEmpty, let suffix = Int64(bounds[1]) { start = max(0, size - suffix) } else if let s = Int64(bounds[0]) {
+                    start = s
+                    if let e = Int64(bounds[1]) { end = min(e, size - 1) }
+                }
+                partial = true
+            }
+        }
+        guard size > 0, start <= end, start < size else {
+            return finish(connection, status: "416 Range Not Satisfiable", extra: "Content-Range: bytes */\(size)\r\n")
+        }
+        var header = "HTTP/1.1 \(partial ? "206 Partial Content" : "200 OK")\r\nContent-Type: \(type)\r\n"
+        header += "Accept-Ranges: bytes\r\nContent-Length: \(end - start + 1)\r\nCache-Control: no-cache\r\nConnection: close\r\n"
+        if partial { header += "Content-Range: bytes \(start)-\(end)/\(size)\r\n" }
+        header += "\r\n"
+        var payload = Data(header.utf8)
+        if method == "GET" { payload.append(body.subdata(in: Int(start) ..< Int(end) + 1)) }
+        connection.send(content: payload, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+            connection.cancel()
         })
     }
 

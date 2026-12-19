@@ -284,7 +284,7 @@ private final class SubtitleConverter {
 
 /// Decodes one audio stream and re-encodes it as 192 kb/s stereo AAC, which every AirPlay
 /// receiver plays (Apple TV, Mac, Samsung / LG TVs, projectors).
-private final class AudioTranscoder {
+final class AudioTranscoder {
     let encoder: UnsafeMutablePointer<AVCodecContext>
     private let decoder: UnsafeMutablePointer<AVCodecContext>
     private let inBase: AVRational
@@ -296,8 +296,15 @@ private final class AudioTranscoder {
     private var chunk: UnsafeMutablePointer<AVFrame>?
     /// Next output timestamp in samples (encoder time base); starts at the first decoded frame.
     private var nextPts = Int64.min
+    /// HLS segments: samples before this index are dropped, so every segment's AAC frames sit on the
+    /// same 1024-sample grid and consecutive segments join without gaps or overlaps.
+    private var startSample: Int64?
+    /// Sample index of the next converted sample.
+    private var position = Int64.min
+    var outputSampleRate: Int32 { sampleRate }
 
-    init?(input: UnsafeMutablePointer<AVStream>, globalHeader: Bool) {
+    init?(input: UnsafeMutablePointer<AVStream>, globalHeader: Bool, startSample: Int64? = nil) {
+        self.startSample = startSample
         guard let params = input.pointee.codecpar,
               let dec = avcodec_find_decoder(params.pointee.codec_id),
               let enc = avcodec_find_encoder(AV_CODEC_ID_AAC)
@@ -370,9 +377,14 @@ private final class AudioTranscoder {
     private func resample(_ frame: UnsafeMutablePointer<AVFrame>?) {
         guard let converted, let resampler, let fifo else { return }
         if let frame {
-            if nextPts == Int64.min {
+            if position == Int64.min {
                 let ts = frame.pointee.best_effort_timestamp != Int64.min ? frame.pointee.best_effort_timestamp : frame.pointee.pts
-                nextPts = ts != Int64.min ? av_rescale_q(ts, inBase, encoder.pointee.time_base) : 0
+                position = ts != Int64.min ? av_rescale_q(ts, inBase, encoder.pointee.time_base) : 0
+                if let start = startSample, position > start {
+                    // First sound starts after the grid point: move to the next 1024-sample boundary.
+                    startSample = start + (position - start + 1023) / 1024 * 1024
+                }
+                if nextPts == Int64.min { nextPts = startSample ?? position }
             }
             if frame.pointee.ch_layout.order == AV_CHANNEL_ORDER_UNSPEC {
                 let n = frame.pointee.ch_layout.nb_channels
@@ -387,7 +399,23 @@ private final class AudioTranscoder {
         converted.pointee.format = AV_SAMPLE_FMT_FLTP.rawValue
         converted.pointee.sample_rate = sampleRate
         guard swr_convert_frame(resampler, converted, frame) >= 0, converted.pointee.nb_samples > 0 else { return }
-        _ = av_audio_fifo_write(fifo, samples(converted), converted.pointee.nb_samples)
+        let count = Int(converted.pointee.nb_samples)
+        var skip = 0
+        if let startSample, position != Int64.min, position < startSample {
+            skip = Int(min(Int64(count), startSample - position))
+        }
+        if position != Int64.min { position += Int64(count) }
+        guard skip < count else { return }
+        if skip == 0 {
+            _ = av_audio_fifo_write(fifo, samples(converted), Int32(count))
+        } else {
+            // Planar float: move each of the two channel pointers past the dropped samples.
+            let planes = samples(converted)
+            var shifted: [UnsafeMutableRawPointer?] = (0 ..< 2).map { planes[$0]?.advanced(by: skip * MemoryLayout<Float>.size) }
+            shifted.withUnsafeMutableBufferPointer { buffer in
+                _ = av_audio_fifo_write(fifo, buffer.baseAddress, Int32(count - skip))
+            }
+        }
     }
 
     private func encodeChunks(flush: Bool, into out: inout [UnsafeMutablePointer<AVPacket>]) {

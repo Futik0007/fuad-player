@@ -932,11 +932,12 @@ final class PlayerModel: ObservableObject {
         cancelAirPlayCopy()
         playbackURL = nil
         item = next
-        KSOptions.firstPlayerType = airPlayActive && canAirPlayVideo ? KSAVPlayer.self : KSMEPlayer.self
-        if airPlayActive, !canAirPlayVideo {
+        usingHLS = false
+        KSOptions.firstPlayerType = KSMEPlayer.self
+        if airPlayActive {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 600_000_000)
-                self?.startAirPlayCopy()
+                self?.startAirPlay()
             }
         }
         externalSubtitleURLs = library.externalSubtitles(for: next)
@@ -1189,15 +1190,10 @@ final class PlayerModel: ObservableObject {
         airPlayActive = active
         let usingAVPlayer = player is KSAVPlayer
         if active {
-            if canAirPlayVideo {
-                if !usingAVPlayer { switchEngine(to: KSAVPlayer.self) }
-                showToast("AirPlay: picture and sound on the TV")
-            } else {
-                // MKV etc.: make an MP4 copy right away and send picture + sound.
-                startAirPlayCopy()
-            }
+            startAirPlay()
         } else {
             airPlaySoundOnly = false
+            usingHLS = false
             cancelAirPlayCopy()
             if usingAVPlayer || playbackURL != nil {
                 playbackURL = nil
@@ -1210,6 +1206,54 @@ final class PlayerModel: ObservableObject {
         let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("AirPlay", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
+    }
+
+    /// Files that can't be streamed as HLS (not H.264, no keyframes, refused): they use the MP4 copy.
+    private static var hlsUnsupportedItems = Set<String>()
+    private var usingHLS = false
+
+    /// Picture and sound to the AirPlay device at once: MP4 / MOV files are served as they are,
+    /// everything else as an HLS stream made on demand (like Infuse). The MP4 copy is the fallback.
+    private func startAirPlay() {
+        let source = item.url
+        if canAirPlayVideo {
+            Task { @MainActor [weak self] in
+                let served = await AirPlayServer.shared.url(for: source)
+                guard let self, self.airPlayActive, self.item.url == source else { return }
+                if let served {
+                    self.playbackURL = served
+                    self.switchEngine(to: KSAVPlayer.self)
+                } else if !(self.player is KSAVPlayer) {
+                    self.switchEngine(to: KSAVPlayer.self)
+                }
+                self.showToast("AirPlay: picture and sound on \(self.airPlayDeviceName)")
+            }
+            return
+        }
+        guard !Self.hlsUnsupportedItems.contains(item.id) else {
+            startAirPlayCopy()
+            return
+        }
+        let id = item.id
+        let audio = currentAudioTrack.map { Int32($0.trackID) }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let session = try? HLSSession.make(source: source, preferredAudio: audio)
+            var url: URL?
+            if let session { url = await AirPlayServer.shared.url(for: session) }
+            await MainActor.run {
+                guard let self, self.airPlayActive, self.item.url == source else { return }
+                guard let url else {
+                    Self.hlsUnsupportedItems.insert(id)
+                    self.startAirPlayCopy()
+                    return
+                }
+                self.usingHLS = true
+                self.rememberAirPlaySubtitle()
+                self.playbackURL = url
+                self.switchEngine(to: KSAVPlayer.self)
+                self.showToast("AirPlay: picture and sound on \(self.airPlayDeviceName)")
+            }
+        }
     }
 
     /// MKV → MP4 (stream copy) so AVPlayer can send picture and sound to the TV.
@@ -1270,7 +1314,7 @@ final class PlayerModel: ObservableObject {
 
     func sendPictureToAirPlay() {
         airPlaySoundOnly = false
-        startAirPlayCopy()
+        startAirPlay()
     }
 
     func cancelAirPlayPicture() {
@@ -1321,11 +1365,17 @@ final class PlayerModel: ObservableObject {
         trackRevision += 1
     }
 
-    private func useAirPlayCopy(_ url: URL) {
+    /// The subtitle that is on now, to pick the same language on the AirPlay screen.
+    private func rememberAirPlaySubtitle() {
         let selected = coordinator.subtitleModel.selectedSubtitleInfo
         let language = (selected as? MediaPlayerTrack)?.languageCode.flatMap { $0.isEmpty ? nil : SubtitleMemory.normalize($0) }
             ?? selected.flatMap { SubtitleMemory.guessLanguage($0.name) }
         airPlaySubtitle = (selected != nil, language)
+    }
+
+    private func useAirPlayCopy(_ url: URL) {
+        usingHLS = false
+        rememberAirPlaySubtitle()
         // Give AVPlayer an http address on the phone's Wi-Fi instead of the file: TVs and projectors
         // (Samsung, LG …) only play what they can fetch themselves, like they do from Infuse.
         Task { @MainActor [weak self] in
@@ -1343,6 +1393,18 @@ final class PlayerModel: ObservableObject {
     private func retryAirPlayIfRefused(_ error: Error?) -> Bool {
         guard airPlayActive, playbackURL != nil, player is KSAVPlayer else { return false }
         airPlayError = Self.describe(error, item: (player as? KSAVPlayer)?.player.currentItem)
+        if usingHLS {
+            // The stream didn't work on this receiver: fall back to the MP4 copy (with subtitles first).
+            usingHLS = false
+            Self.hlsUnsupportedItems.insert(item.id)
+            if resumeAt == nil, now > 1 { resumeAt = now }
+            resumePlaying = true
+            playbackURL = nil
+            switchEngine(to: KSMEPlayer.self)
+            showToast("\(airPlayDeviceName) refused the stream. Preparing a copy instead…")
+            startAirPlayCopy()
+            return true
+        }
         guard !Self.plainAirPlayItems.contains(item.id) else {
             errorText = "\(airPlayDeviceName) can't play this over AirPlay. Screen Mirroring (Control Center) works with every TV."
             return true

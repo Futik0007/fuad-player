@@ -472,11 +472,12 @@ private struct PlayerControls: View {
                         let group = anchor.map { proxy[$0] }
                         let bottomGap = group.map { proxy.size.height - $0.minY + 10 } ?? 110
                         let trailingGap = group.map { proxy.size.width - $0.maxX } ?? side
-                        let topLimit: CGFloat = (landscape ? 22 : 8) + 40 + 8
-                        let available = max(170, proxy.size.height - bottomGap - topLimit)
+                        // An opened list may grow over the top bar, like Infuse.
+                        let topLimit: CGFloat = landscape ? 14 : 8
+                        let available = max(200, proxy.size.height - bottomGap - topLimit)
                         let width = landscape
-                            ? min(380, max(300, proxy.size.width * 0.32))
-                            : min(360, proxy.size.width - 2 * side)
+                            ? min(330, max(260, proxy.size.width * 0.29))
+                            : min(340, proxy.size.width - 2 * side)
                         Group {
                             switch panel {
                             case .quickMenu: QuickMenu(model: model, width: width, maxHeight: available)
