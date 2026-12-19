@@ -312,7 +312,12 @@ final class PlayerModel: ObservableObject {
 
     func finished(error: Error?) {
         if let error {
+            // The state change came first without the reason; keep the real one for Playback Stats.
+            if airPlayActive, airPlayError == nil || airPlayError == "unknown" {
+                airPlayError = Self.describe(error, item: nil)
+            }
             if retryAirPlayIfRefused(error) { return }
+            if airPlayActive, playbackURL == nil, remuxTask != nil || airPlayProgress != nil { return }
             errorText = error.localizedDescription
             return
         }
