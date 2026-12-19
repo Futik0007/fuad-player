@@ -6,6 +6,7 @@
 // Protocol (one command per line, every command answers with the current state):
 //   GET | VOL <0..1> | VOLSTEP <+n|-n> (steps of 1/16, like the iPhone's buttons) | BRIGHT <0..1> | BRIGHTSTEP <+n|-n>
 //   → STATE vol=0.500 mute=0 bright=0.700
+import AudioToolbox
 import CoreAudio
 import CoreGraphics
 import Foundation
