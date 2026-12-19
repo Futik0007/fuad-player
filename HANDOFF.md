@@ -60,7 +60,7 @@ Tarih: 18 Aralık 2026 · Son sürüm: **2.17** (commit `edc16b5`) · Dil: kulla
    - Çözüm önerisi: kopyada ses AAC/AC3 değilse AAC'ye dönüştür, `movflags=+faststart` ekle, altyazı varken sorun çıkıyorsa altyazısız dene. Teşhis için Oynatma Bilgisi ve log ile hangi codec'te düştüğüne bak.
    - Not: MP4/MOV dosyaları da doğrudan AVPlayer ile gidiyor; onların da Freestyle'da çalışıp çalışmadığını kontrol et.
 
-## 7. Mac servisi — iPhone bağlantısı (`Fuad Player/iPhone Link/`)
+## 7. Mac servisi — iPhone bağlantısı (`Fuad Player/iPhone Link/`, repoda değil, sadece Mac'te)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir, arka planda, düşük öncelik). Kurulum `Install.command`, kaldırma `Uninstall.command`.
 - usbmuxd'ye sorar, telefonun lockdown portuna gerçekten bağlanmayı dener; cevap yoksa usbmuxd'yi yeniden başlatır. Geri çekilme: 2/4/8/16 dk, sonra 30 dk.
 - Log: `/var/log/fuad-iphone-link.log`, durum: `/var/db/fuad-iphone-link.state`.
@@ -69,6 +69,6 @@ Tarih: 18 Aralık 2026 · Son sürüm: **2.17** (commit `edc16b5`) · Dil: kulla
 
 ## 8. Çalışma kuralları
 - Şifre, 2FA, kodları kullanıcı kendisi girer; asla yazma. Hesap açma.
-- Mac'te dosyalar `/Users/fuadalakbarzade` altında bir klasöre.
+- **Tek kaynak GitHub repo** (19 Aralık 2026'dan itibaren). Devir notu bu dosya (`HANDOFF.md`, repo kökü); her sürümde burada güncelle. Mac'teki `Fuad Player` klasörüne artık **yazma** (oradaki eski HANDOFF.md kopyası güncel değil).
 - iPhone Mirroring'i sadece telefon boştayken kullan, bitince kapat. Kullanıcı bir aracı reddederse dur ve bekle.
 - Diğer proje: **Rilke German** (PWA, `Futik0007/rilke-german`, Cloudflare Pages) bitti. Başka bir sohbet de oraya push yapıyor; push'tan önce fetch + fast-forward.
