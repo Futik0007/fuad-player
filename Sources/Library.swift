@@ -150,8 +150,24 @@ final class Library: ObservableObject {
                 self.folders = dirs
                 self.applySort()
                 MetadataStore.shared.lookUp(found)
+                self.prepareLastPlayed()
                 if foldersChanged || self.watchers.isEmpty { self.startWatching() }
             }
+        }
+    }
+
+    private var preparedLastPlayed = false
+
+    /// When the app opens, quietly get the video at the top of Continue Watching ready for AirPlay
+    /// (subtitles read once and kept), so sending it to the TV starts sooner.
+    private func prepareLastPlayed() {
+        guard !preparedLastPlayed, let item = continueWatching.first else { return }
+        preparedLastPlayed = true
+        let url = item.url
+        guard !["MP4", "MOV", "M4V"].contains(item.ext) else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) {
+            SubtitleCache.shared.prepare(url)
+            _ = try? HLSSession.prepared(source: url, preferredAudio: nil)
         }
     }
 

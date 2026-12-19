@@ -281,7 +281,10 @@ final class PlayerModel: ObservableObject {
             }
             startThumbnails()
             scheduleHide()
-            if playbackURL == nil { rememberMediaInfo(layer.player) }
+            if playbackURL == nil {
+                rememberMediaInfo(layer.player)
+                prepareForAirPlay()
+            }
             updateExternalDisplay()
             checkAirPlayRoute()
             if playbackURL != nil {
@@ -667,7 +670,11 @@ final class PlayerModel: ObservableObject {
         showToast("Reading the subtitles…")
         let url = source.url, stream = source.stream
         Task.detached(priority: .userInitiated) { [weak self] in
-            let result = Result { try SubtitleExtractor.extract(from: url, stream: stream) }
+            let result = Result { () throws -> [SubtitleCue] in
+                // A video's subtitles may already be read (AirPlay prepares them).
+                if let stream, let cached = SubtitleCache.shared.tracks(for: url)?[stream], !cached.isEmpty { return cached }
+                return try SubtitleExtractor.extract(from: url, stream: stream)
+            }
             await MainActor.run {
                 guard let self else { return }
                 switch result {
@@ -1143,7 +1150,10 @@ final class PlayerModel: ObservableObject {
         rows.append(("Show info", MetadataStore.shared.status(for: item)))
         if airPlayActive {
             let mode: String
-            if usingHLS { mode = "HLS stream" } else if playbackURL?.scheme == "http" {
+            if usingHLS {
+                mode = "HLS stream"
+                if let hlsSession { rows.append(("TV asked", hlsSession.requestSummary)) }
+            } else if playbackURL?.scheme == "http" {
                 mode = canAirPlayVideo ? "file over Wi-Fi" : (Self.plainAirPlayItems.contains(item.id) ? "MP4 copy (no subtitles)" : "MP4 copy")
             } else if playbackURL != nil { mode = "MP4 copy (file)" } else { mode = airPlaySoundOnly ? "sound only" : "preparing…" }
             rows.append(("AirPlay", mode + " · \(airPlayDeviceName)"))
@@ -1290,6 +1300,8 @@ final class PlayerModel: ObservableObject {
     private var usingHLS = false
     /// HLS stream folder on the phone's server, its subtitles, and the one baked into the playlist.
     private var hlsBase: URL?
+    private var hlsSession: HLSSession?
+    private var prepareWork: DispatchWorkItem?
     private var hlsSubtitles: [HLSSession.Subtitle] = []
     private var hlsSubtitle: Int?
 
@@ -1317,8 +1329,14 @@ final class PlayerModel: ObservableObject {
         }
         let id = item.id
         let audio = currentAudioTrack.map { Int32($0.trackID) }
+        let subtitleOn = coordinator.subtitleModel.selectedSubtitleInfo != nil
         Task.detached(priority: .userInitiated) { [weak self] in
-            let session = try? HLSSession.make(source: source, preferredAudio: audio)
+            let session = try? HLSSession.prepared(source: source, preferredAudio: audio)
+            // Subtitles ready before the receiver sees the stream: Samsung waits for them and drops
+            // them if they come late (they are read once per file and kept).
+            if subtitleOn, let first = session?.subtitles.first {
+                _ = SubtitleCache.shared.cues(for: source, stream: first.stream, timeout: 12)
+            }
             var url: URL?
             if let session { url = await AirPlayServer.shared.url(for: session) }
             let subtitles = session?.subtitles ?? []
@@ -1330,6 +1348,7 @@ final class PlayerModel: ObservableObject {
                     return
                 }
                 self.usingHLS = true
+                self.hlsSession = session
                 self.rememberAirPlaySubtitle()
                 let base = url.deletingLastPathComponent()
                 self.hlsBase = base
@@ -1427,6 +1446,23 @@ final class PlayerModel: ObservableObject {
 
     /// The AirPlay copy carries the text subtitles as MP4 text tracks; AVPlayer shows the chosen
     /// one on the phone and on the TV. They are listed in the Subtitles menu while the copy plays.
+    /// While the video plays on the phone, quietly get AirPlay ready (once per file, low priority):
+    /// the stream's index and the subtitles, so the TV starts and shows subtitles at once.
+    private func prepareForAirPlay() {
+        prepareWork?.cancel()
+        guard !canAirPlayVideo, !Self.hlsUnsupportedItems.contains(item.id) else { return }
+        let source = item.url
+        let audio = currentAudioTrack.map { Int32($0.trackID) }
+        let work = DispatchWorkItem {
+            DispatchQueue.global(qos: .utility).async {
+                SubtitleCache.shared.prepare(source)
+                _ = try? HLSSession.prepared(source: source, preferredAudio: audio)
+            }
+        }
+        prepareWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: work)
+    }
+
     private func hlsSubtitleIndex(for choice: (on: Bool, language: String?)) -> Int? {
         guard choice.on, !hlsSubtitles.isEmpty else { return nil }
         if let language = choice.language,
@@ -1737,6 +1773,8 @@ final class PlayerModel: ObservableObject {
 
     func close() {
         backgroundWork?.cancel()
+        prepareWork?.cancel()
+        hlsSession?.releasePieces()
         lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
         lifecycleObservers = []
         releaseExternalDisplay()

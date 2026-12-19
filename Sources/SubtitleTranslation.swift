@@ -110,6 +110,53 @@ enum SubtitleExtractor {
         return cues
     }
 
+    /// Every text subtitle track of a video in one read of the file (FFmpeg stream index → cues).
+    static func extractAll(from url: URL) throws -> [Int32: [SubtitleCue]] {
+        var context: UnsafeMutablePointer<AVFormatContext>?
+        guard avformat_open_input(&context, url.path, nil, nil) == 0, let ictx = context else { throw Failure.open }
+        defer { avformat_close_input(&context) }
+        guard avformat_find_stream_info(ictx, nil) >= 0 else { throw Failure.open }
+        let textCodecs: [AVCodecID] = [AV_CODEC_ID_SUBRIP, AV_CODEC_ID_SRT, AV_CODEC_ID_ASS, AV_CODEC_ID_SSA,
+                                       AV_CODEC_ID_TEXT, AV_CODEC_ID_WEBVTT, AV_CODEC_ID_MOV_TEXT]
+        let count = Int(ictx.pointee.nb_streams)
+        var wanted: [Int32: (codec: AVCodecID, timeBase: Double)] = [:]
+        for i in 0 ..< count {
+            guard let stream = ictx.pointee.streams[i] else { continue }
+            let par = stream.pointee.codecpar.pointee
+            if par.codec_type == AVMEDIA_TYPE_SUBTITLE, textCodecs.contains(par.codec_id) {
+                wanted[Int32(i)] = (par.codec_id, Double(stream.pointee.time_base.num) / Double(max(1, stream.pointee.time_base.den)))
+            } else {
+                stream.pointee.discard = AVDISCARD_ALL
+            }
+        }
+        guard !wanted.isEmpty else { return [:] }
+        guard let packet = av_packet_alloc() else { throw Failure.open }
+        defer {
+            var p: UnsafeMutablePointer<AVPacket>? = packet
+            av_packet_free(&p)
+        }
+        var result: [Int32: [SubtitleCue]] = [:]
+        while av_read_frame(ictx, packet) >= 0 {
+            defer { av_packet_unref(packet) }
+            let si = packet.pointee.stream_index
+            guard let info = wanted[si], let data = packet.pointee.data, packet.pointee.size > 0 else { continue }
+            let pts = packet.pointee.pts != Int64.min ? packet.pointee.pts : packet.pointee.dts
+            guard pts != Int64.min else { continue }
+            var bytes = UnsafeBufferPointer(start: data, count: Int(packet.pointee.size))
+            if info.codec == AV_CODEC_ID_MOV_TEXT, bytes.count >= 2 {
+                let length = Int(bytes[0]) << 8 | Int(bytes[1])
+                bytes = UnsafeBufferPointer(rebasing: bytes[2 ..< min(bytes.count, 2 + length)])
+            }
+            let text = clean(String(decoding: bytes, as: UTF8.self), ass: info.codec == AV_CODEC_ID_ASS || info.codec == AV_CODEC_ID_SSA)
+            guard !text.isEmpty else { continue }
+            let start = Double(pts) * info.timeBase
+            let duration = packet.pointee.duration > 0 ? Double(packet.pointee.duration) * info.timeBase : 0
+            result[si, default: []].append(SubtitleCue(start: start, end: duration > 0 ? start + duration : start + 4, text: text))
+        }
+        for key in wanted.keys { result[key] = (result[key] ?? []).sorted { $0.start < $1.start } }
+        return result
+    }
+
     /// Plain text: ASS fields and {\override} tags, <i> tags and \N line breaks removed.
     static func clean(_ raw: String, ass: Bool) -> String {
         var text = raw

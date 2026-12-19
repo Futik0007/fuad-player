@@ -52,7 +52,48 @@ final class HLSSession: @unchecked Sendable {
     private let lock = NSLock()
     private var cache: [Int: Data] = [:]
     private var cacheOrder: [Int] = []
-    private var cueCache: [Int32: [SubtitleCue]] = [:]
+    /// What the receiver asked for (Playback Info): playlists, segments, subtitle pieces.
+    private(set) var requestLog: (master: Int, video: Int, segments: Int, subPlaylists: Int, subPieces: Int, lastName: String) = (0, 0, 0, 0, 0, "")
+    private func log(_ name: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        requestLog.lastName = name
+        if name.hasPrefix("master") { requestLog.master += 1 } else if name == "video.m3u8" { requestLog.video += 1 }
+        else if name.hasPrefix("seg") { requestLog.segments += 1 } else if name.hasSuffix(".m3u8") { requestLog.subPlaylists += 1 }
+        else if name.hasSuffix(".vtt") { requestLog.subPieces += 1 }
+    }
+
+    var requestSummary: String {
+        lock.lock()
+        defer { lock.unlock() }
+        let r = requestLog
+        return "master \(r.master) · video \(r.video) · seg \(r.segments) · subs \(r.subPlaylists)/\(r.subPieces)"
+    }
+
+    /// Prepared ahead (while the video plays on the phone) so AirPlay doesn't wait for it.
+    private static let preparedLock = NSLock()
+    nonisolated(unsafe) private static var prepared: [String: HLSSession] = [:]
+
+    static func prepared(source: URL, preferredAudio: Int32?) throws -> HLSSession {
+        let key = source.path + "|\(preferredAudio ?? -1)"
+        preparedLock.lock()
+        if let session = prepared[key] { preparedLock.unlock(); return session }
+        preparedLock.unlock()
+        let session = try make(source: source, preferredAudio: preferredAudio)
+        preparedLock.lock()
+        if prepared.count >= 2 { prepared.removeAll() }
+        prepared[key] = session
+        preparedLock.unlock()
+        return session
+    }
+
+    /// Frees the cached video pieces (the session itself stays prepared).
+    func releasePieces() {
+        lock.lock()
+        cache.removeAll()
+        cacheOrder.removeAll()
+        lock.unlock()
+    }
 
     private init(source: URL, duration: Double, segments: [Segment], videoStream: Int32, audioStream: Int32?,
                  copyAudio: Bool, subtitles: [Subtitle], codecs: String, bandwidth: Int, resolution: String?)
@@ -170,6 +211,7 @@ final class HLSSession: @unchecked Sendable {
 
     /// (body, content type) for a file name in the session's folder, or nil.
     func response(for name: String) -> (Data, String)? {
+        log(name)
         let playlist = "application/vnd.apple.mpegurl"
         switch name {
         case "master.m3u8": return (Data(masterPlaylist(subtitle: nil).utf8), playlist)
@@ -251,17 +293,7 @@ final class HLSSession: @unchecked Sendable {
 
     /// The cues shown during one segment, as WebVTT mapped onto the shifted MPEG-TS timestamps.
     private func vtt(_ i: Int, segment n: Int) -> Data {
-        let streamIndex = subtitles[i].stream
-        lock.lock()
-        var cues = cueCache[streamIndex]
-        lock.unlock()
-        if cues == nil {
-            let all = (try? SubtitleExtractor.extract(from: source, stream: streamIndex)) ?? []
-            lock.lock()
-            cueCache[streamIndex] = all
-            lock.unlock()
-            cues = all
-        }
+        let cues = SubtitleCache.shared.cues(for: source, stream: subtitles[i].stream, timeout: 6)
         func clock(_ t: Double) -> String {
             let ms = Int((max(0, t) * 1000).rounded())
             return String(format: "%02d:%02d:%02d.%03d", ms / 3_600_000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000)
@@ -271,7 +303,7 @@ final class HLSSession: @unchecked Sendable {
         for cue in cues ?? [] where cue.end > segment.start && cue.start < segment.end {
             let body = cue.text.replacingOccurrences(of: "-->", with: "→").replacingOccurrences(of: "\n\n", with: "\n")
             // Centred explicitly: Samsung TVs otherwise put AirPlay subtitles on the left.
-            text += "\(clock(cue.start)) --> \(clock(cue.end)) align:center\n\(body)\n\n"
+            text += "\(clock(cue.start)) --> \(clock(cue.end)) position:50% align:center\n\(body)\n\n"
         }
         return Data(text.utf8)
     }
