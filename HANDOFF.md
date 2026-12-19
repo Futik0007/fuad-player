@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.23** (commit `8651e2a`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.25** (commit `317594b`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -31,6 +31,8 @@ Tarih: 19 Aralık 2026 · Son sürüm: **2.23** (commit `8651e2a`) · Dil: kulla
 | Thumbnails / PhotosImport / Updater / Orientation | Küçük resimler, Fotoğraflar'dan içe aktarma, güncelleme, yön kilidi + AppDelegate |
 | Metadata.swift | Çevrimiçi dizi/film bilgisi (TVmaze, iTunes), `displayTitle` vb. |
 | MacRemote.swift | Mac Remote istemcisi (Bonjour + TCP), Mac ses/parlaklık |
+| AirPlayServer.swift | AirPlay kopyasını Wi-Fi'da HTTP ile sunan mini sunucu |
+| SubtitleTranslation.swift | Altyazı çıkarma (FFmpeg) + Apple Translation ile çeviri |
 
 ## 4. Önemli teknik tuzaklar (KSPlayer)
 - `KSVideoPlayer`'a **`.id(...)` koyma**: görünüm yeniden yaratılınca eski coordinator yeni oynatıcıyı sıfırlıyor ve video donuyor (2.15'te düzeltildi). Motor değişimi `playerLayer.set(url:options:)` ile yerinde yapılıyor (`switchEngine`).
@@ -89,6 +91,12 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - Kullanıcının GOT S2 dosyası: **H.264 (Baseline diye görünüyor), 8-bit, 1080p, 23.98 fps, ~10 Mbps; ses AC3 5.1 640 kbps.** Yani Freestyle sorunu HEVC değil. TVmaze bilgisi çalışıyor ("Game of Thrones · The Old Gods and the New"); önceki "GOT" ekranları eski sürümdendi.
 - 2.23: AirPlay alıcısı kopyayı reddedince (`finished(error:)` veya `.error`, `retryAirPlayIfRefused`) bir kez altyazısız kopyayla (`.airplay3.nosubs.mp4`, `Remuxer.remux(includeSubtitles: false)`) aynı yerden tekrar deneniyor. Bu sırada FFmpeg motoruna dönülüyor, ses TV'de devam ediyor. Alıcının hatası Playback Info'da "AirPlay error" satırında (NSError domain/code, underlying, errorLog). İkinci deneme de başarısız olursa Ekran Yansıtma öneriliyor.
 - Altyazısız kopya da reddedilirse sıradaki şüpheliler: H.264 profil/seviye (Baseline 1080p 10 Mbps ilginç), AVPlayer'ın yerel dosyayı Samsung'a sunma biçimi. "AirPlay error" satırına bak.
+
+## 6g. 2.24–2.25 (19 Aralık 19:00)
+- 2.23 testi: altyazısız kopya da Freestyle'da reddedildi: `AVFoundationErrorDomain -11870 Cannot play ← NSOSStatusErrorDomain…`. Kullanıcıya göre aynı dosya Infuse'da Freestyle'da sorunsuz oynuyor.
+- **2.24: `AirPlayServer.swift`** — kopya artık telefonun Wi-Fi IP'sinde küçük bir HTTP sunucusundan veriliyor (`http://<ip>:<port>/<uuid>.mp4`, GET/HEAD + Range, NWListener). AVPlayer'a dosya yolu yerine bu adres veriliyor, böylece TV videoyu kendisi çekiyor (Infuse da böyle yapıyor). Info.plist'e `NSAppTransportSecurity` (NSAllowsLocalNetworking, NSAllowsArbitraryLoadsForMedia) eklendi, yerel ağ izni metni güncellendi. Kapatınca sunucu duruyor. **Freestyle'da henüz test edilmedi.** Bu da işe yaramazsa sıradaki adım: HLS (fMP4/TS segmentleri) sunmak.
+- **2.25 TMDB:** kullanıcı kendi TMDB hesabını açıp v3 API Key aldı. Anahtar **repoya konmadı**; Ayarlar → General → "TMDB API Key" alanına (`AppSettings.tmdbKey`, UserDefaults) kullanıcı yapıştıracak. Anahtar varsa `Metadata.swift` önce TMDB'yi deniyor (search/tv + tv/{id}?append=content_ratings,images,credits + season; search/movie + movie/{id}), olmazsa TVmaze/iTunes. Yeni alanlar: `logoURL`, `contentRating`, `cast`. Detay sayfasında logo, yaş sınırı, "TMDB 82%", oyuncular ve bölüm görselleri; TMDB atıf metni var. Anahtar değişince `sourceChanged()` her şeyi yeniden arıyor.
+- **2.25 altyazı çevirisi:** `SubtitleTranslation.swift` — FFmpeg ile seçili (ya da ilk) metin altyazının tamamı çıkarılıyor (`SubtitleExtractor`, diğer akışlar AVDISCARD_ALL), Apple Translation (iOS 18+, `.translationTask` için `TranslationHost` görünümü) ile 150'lik gruplar halinde çevriliyor, `CueSubtitle` olarak ekleniyor. Önbellek: `Caches/Translations/<item>-<track>.<lang>.json`. Menü: Subtitles → "Translate…" → dil listesi (Almanca, Türkçe…). AirPlay kopya modunda kapalı (orada iOS'un kendi çevirileri var). Motor değişince son çeviri geri yükleniyor. Telefonda test edilmedi.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
