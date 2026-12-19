@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.29** (commit `a7c52d8`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.30** (commit `e54996f`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -113,6 +113,13 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - **2.29 güç:** (1) AirPlay sırasında ekran kilitlenebiliyor (`updateIdleTimer`: yalnızca yerel oynatmada `isIdleTimerDisabled`). Kilitliyken AirPlay'in durmaması lazım; durursa bildirsin. (2) Ekran kilitli/arka planda yalnızca ses dinlerken 15 sn sonra video izi kapatılıyor (`suspendVideo`: track.isEnabled=false + kesin seek, `SmoothOptions.videoSuspended` + `playable` override yalnızca sese bakıyor). Ön plana gelince `resumeVideo` izi açıp kesin seek yapıyor. PiP, AirPlay, harici ekranda devreye girmez.
 - **Kalite:** yansıtmada görüntü hiç yeniden kodlanmıyor (HLS ve MP4 kopyada H.264 olduğu gibi kopyalanıyor, MP4 dosyalar doğrudan). Ses: AAC stereo kopyalanıyor; AC3/5.1 → stereo AAC 192 kb/s (çevresel ses stereo olur).
 - **Güç için sıradaki fikirler (yapılmadı):** MP4/MOV'u yerelde AVPlayer ile oynatmak (en verimli, ama ses artırma/gece modu FFmpeg filtresine bağlı); KSPlayer'ın AVAudioUnitTimePitch'i hep zincirde; MEPlayerItem 20 Hz zamanlayıcı (KSPlayer içinde, fork gerekir).
+
+## 6j. 2.30 (20 Aralık 00:10)
+- Kullanıcı 2.29'da: Samsung'da altyazı **hâlâ yok**; Mac AirPlay'de Rusça↔İngilizce geçişi güncellenmiyor (yalnızca ilk seçim tutuyor).
+- **Çözüm denemesi:** HLS master playlist artık yalnızca seçili altyazıyı içeriyor, `DEFAULT=YES` (`master_s<i>.m3u8`; kapalıysa `master.m3u8` altyazısız). Altyazı değişince yeni URL ile yeniden yükleniyor (`selectCopySubtitle(_:)` → `switchEngine`, kaldığı yerden). Uygulamadaki liste `hlsSubtitles`'tan (dosyanın kendi altyazıları). LANGUAGE artık iki harf (rus→ru). VTT cue ayarı yalnızca `align:center`.
+- **Idle timer düzeltmesi:** KSPlayerLayer.play() `isIdleTimerDisabled = true` yapıyor; `updateIdleTimer` artık gerçek değere bakıyor (2.29'daki önbellek bunu ezemiyordu).
+- **Kilit ekranı düğmeleri:** iOS kilit ekranı ve Denetim Merkezi için aynı düğmeleri gösteriyor, ayrı yapılamaz. Ayar: Settings → "Lock Screen Buttons" (varsayılan: Previous / Next Episode; skip komutları kapatılıyor, sonraki/önceki bölüm varsa). Süre çubuğu sürüklenerek ileri/geri hâlâ yapılabiliyor.
+- Samsung yine göstermezse sıradaki seçenek: altyazıyı görüntüye gömmek (H.264 yeniden kodlama → güç/kalite maliyeti) veya Ekran Yansıtma.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
