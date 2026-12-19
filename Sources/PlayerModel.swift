@@ -1337,11 +1337,9 @@ final class PlayerModel: ObservableObject {
         let subtitleOn = coordinator.subtitleModel.selectedSubtitleInfo != nil
         Task.detached(priority: .userInitiated) { [weak self] in
             let session = try? HLSSession.prepared(source: source, preferredAudio: audio)
-            // Subtitles ready before the receiver sees the stream: Samsung waits for them and drops
-            // them if they come late (they are read once per file and kept).
-            if subtitleOn, let first = session?.subtitles.first {
-                _ = SubtitleCache.shared.cues(for: source, stream: first.stream, timeout: 12)
-            }
+            // Start at once: subtitles are usually ready (prepared while playing / at launch); if not,
+            // they are read now while the TV loads the first pieces.
+            if subtitleOn, session?.subtitles.isEmpty == false { SubtitleCache.shared.prepare(source, qos: .userInitiated) }
             var url: URL?
             if let session { url = await AirPlayServer.shared.url(for: session) }
             let subtitles = session?.subtitles ?? []

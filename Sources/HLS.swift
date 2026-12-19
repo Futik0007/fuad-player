@@ -293,7 +293,7 @@ final class HLSSession: @unchecked Sendable {
 
     /// The cues shown during one segment, as WebVTT mapped onto the shifted MPEG-TS timestamps.
     private func vtt(_ i: Int, segment n: Int) -> Data {
-        let cues = SubtitleCache.shared.cues(for: source, stream: subtitles[i].stream, timeout: 6)
+        let cues = SubtitleCache.shared.cues(for: source, stream: subtitles[i].stream, timeout: 4)
         func clock(_ t: Double) -> String {
             let ms = Int((max(0, t) * 1000).rounded())
             return String(format: "%02d:%02d:%02d.%03d", ms / 3_600_000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000)
