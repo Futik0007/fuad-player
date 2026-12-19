@@ -553,6 +553,7 @@ final class PlayerModel: ObservableObject {
     }
 
     static func displayName(_ info: any SubtitleInfo) -> String {
+        if let copy = info as? CopySubtitle { return copy.name }
         if let track = info as? MediaPlayerTrack {
             var parts: [String] = []
             let language = languageName(track.languageCode)
@@ -1135,11 +1136,15 @@ final class PlayerModel: ObservableObject {
         copySubtitleGroup = group
         var counts: [String: Int] = [:]
         copySubtitles = group.options.enumerated().map { index, option in
-            var name = option.displayName
-            counts[name, default: 0] += 1
-            if counts[name, default: 0] > 1 { name += " \(counts[name, default: 0])" }
             let tag = option.extendedLanguageTag ?? option.locale?.identifier
             let language = tag.map { SubtitleMemory.normalize(String($0.prefix(3)).replacingOccurrences(of: "-", with: "")) }
+            // iOS 27 adds subtitles translated on the device from the English track ("… Translated").
+            let translated = option.hasMediaCharacteristic(AVMediaCharacteristic(rawValue: "public.machine-generated"))
+                || option.displayName.localizedCaseInsensitiveContains("translated")
+            var name = language.flatMap { Locale(identifier: "en").localizedString(forLanguageCode: $0) } ?? option.displayName
+            if translated { name += " (Translated)" }
+            counts[name, default: 0] += 1
+            if counts[name, default: 0] > 1 { name += " \(counts[name, default: 0])" }
             return CopySubtitle(index: index, name: name, language: language)
         }
         var pick: CopySubtitle?
