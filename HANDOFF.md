@@ -138,7 +138,8 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 
 ## 6m. 2.34 (20 Aralık 01:10)
 - 2.33 Samsung'da: Playback Stats "AirPlay: HLS stream" ✓ (KSPlayer yaması çalıştı). "TV asked: master 4 · video 5 · seg 13 · subs 3/308" → Samsung altyazı listesini alıyor ve **tüm** VTT parçalarını baştan indiriyor (40. dakikadayken 308 parça).
-- **2.34:** altyazı listesi artık 1 dakikalık parçalar (`subtitlePieceLength = 60`, ~50 istek), cue yalnızca başladığı parçada. Kullanıcıdan TV'de altyazının görünüp görünmediği bekleniyor.
+- **Kullanıcı: 2.33'te Samsung'da her şey sorunsuz** (altyazı dahil, HLS hızlı başlıyor). Samsung altyazı sorunu = MP4 kopyaya düşme idi (KSPlayer yaması çözdü).
+- **2.34:** altyazı listesi artık 1 dakikalık parçalar (`subtitlePieceLength = 60`, ~50 istek), cue yalnızca başladığı parçada. 2.34'te altyazı kaybolursa 2.33'teki segment başına VTT'ye (commit 6438148) geri dönülmeli.
 - Hâlâ görünmüyorsa denenecekler: Samsung'un AirPlay ayarlarında "Altyazı ve Açıklamalı Altyazı" açık mı; X-TIMESTAMP-MAP / 10 sn kaydırmayı kaldırmak; cue ayarlarını kaldırmak.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
