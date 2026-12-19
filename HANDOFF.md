@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.33** (commit `6438148`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.34** (commit `f3ad066`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -135,6 +135,11 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - **2.32:** KSPlayer 2.3.4 repoya alındı: `Packages/KSPlayer` (project.yml'de `path:`). Yamalar `Packages/KSPlayer/PATCHES.md`'de: iz yoksa hata değil; `play()` idle timer'a dokunmuyor; 1×'te TimePitch bypass; MEPlayerItem zamanlayıcısı 10 Hz. `finished(error:)` gerçek hata metnini Playback Stats'a yazıyor.
 - **2.33:** AirPlay altyazıyı beklemeden başlıyor (önbellek hazır değilse okuma başlatılır; VTT parçası en çok 4 sn bekler).
 - Ses: AirPlay'de AC3 5.1 → stereo AAC (Dolby kaybı). Freestyle hoparlörü stereo; soundbar kullanılırsa AC3'ü HLS'e kopyalama seçeneği düşünülebilir (Mac alıcısı AC3'ü çalmamıştı).
+
+## 6m. 2.34 (20 Aralık 01:10)
+- 2.33 Samsung'da: Playback Stats "AirPlay: HLS stream" ✓ (KSPlayer yaması çalıştı). "TV asked: master 4 · video 5 · seg 13 · subs 3/308" → Samsung altyazı listesini alıyor ve **tüm** VTT parçalarını baştan indiriyor (40. dakikadayken 308 parça).
+- **2.34:** altyazı listesi artık 1 dakikalık parçalar (`subtitlePieceLength = 60`, ~50 istek), cue yalnızca başladığı parçada. Kullanıcıdan TV'de altyazının görünüp görünmediği bekleniyor.
+- Hâlâ görünmüyorsa denenecekler: Samsung'un AirPlay ayarlarında "Altyazı ve Açıklamalı Altyazı" açık mı; X-TIMESTAMP-MAP / 10 sn kaydırmayı kaldırmak; cue ayarlarını kaldırmak.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
