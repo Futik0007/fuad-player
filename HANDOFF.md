@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.27** (commit `41a02ac`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.29** (commit `a7c52d8`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -105,6 +105,14 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - 2.26 arayüz: hızlı menü Infuse gibi (satır başlığı = mevcut ses/altyazı adı, satıra dokununca liste yerinde açılıyor, panel yukarı büyüyor, genişlik ekranın %29'u). Gelişmiş Seçenekler: düz siyah, tam genişlik satırlar, `ChoiceList` alt sayfaları, altta yüzen kapsül sekme çubuğu (Video/Audio/Subtitles; "More" içerikleri Video'ya taşındı).
 - 2.27: Volume Boost satırı geri geldi (Infuse'da da var: "+50%" başlığıyla). AirPlay sırasında ses adı dosyadaki orijinal ad (`audioTitle`, `airPlaySourceAudioName`), "English – AAC" değil. Kopya/HLS altyazıları kendi adlarını koruyor; iOS'un dosyada zaten olan diller için ürettiği çeviriler gizleniyor. S2E2 dosyasında 4 gömülü altyazı var (Russian ×2, English ×2).
 - Pil: kullanıcının ekran görüntüsünde Fuad Player %12/29 dk, Infuse %1/3 dk. Dakika başına benzer (0.41 ve ~0.33). Büyük tüketim AirPlay kopyasından geliyordu (4 GB okuma + iki kez yazma); HLS bunu kaldırıyor. KSPlayer'ın display link'i zaten video fps'ine bağlı.
+
+## 6i. 2.28–2.29 (19 Aralık 23:55)
+- **2.28 altyazı (AirPlay/Samsung):** HLS'te WebVTT artık video segmentleriyle aynı parçalara bölünüyor (`sub<i>.m3u8` → `sub<i>_<n>.vtt`); tek büyük VTT'yi Samsung okumuyordu. Cue'lar `line:90% position:50% align:center` ile ortalanıyor (Samsung'da sola kayma hatası). Kullanıcı: aynı yöntemle Infuse'da altyazı TV'de görünüyor. **Test sonucu bekleniyor.**
+- **2.28 altyazı listesi:** iOS her altyazı için "sadece zorunlu" (forced-only) ikiz ekliyordu ("English 2", "Russian 2"); `selectCopySubtitle()` bunları `.containsOnlyForcedSubtitles` ile atlıyor. Dosyada 2 dil var (Rusça, İngilizce), Infuse da 2 gösteriyor.
+- **2.28 Playback Info:** AirPlay satırı yöntemi gösteriyor (HLS stream / file over Wi-Fi / MP4 copy · cihaz adı).
+- **2.29 güç:** (1) AirPlay sırasında ekran kilitlenebiliyor (`updateIdleTimer`: yalnızca yerel oynatmada `isIdleTimerDisabled`). Kilitliyken AirPlay'in durmaması lazım; durursa bildirsin. (2) Ekran kilitli/arka planda yalnızca ses dinlerken 15 sn sonra video izi kapatılıyor (`suspendVideo`: track.isEnabled=false + kesin seek, `SmoothOptions.videoSuspended` + `playable` override yalnızca sese bakıyor). Ön plana gelince `resumeVideo` izi açıp kesin seek yapıyor. PiP, AirPlay, harici ekranda devreye girmez.
+- **Kalite:** yansıtmada görüntü hiç yeniden kodlanmıyor (HLS ve MP4 kopyada H.264 olduğu gibi kopyalanıyor, MP4 dosyalar doğrudan). Ses: AAC stereo kopyalanıyor; AC3/5.1 → stereo AAC 192 kb/s (çevresel ses stereo olur).
+- **Güç için sıradaki fikirler (yapılmadı):** MP4/MOV'u yerelde AVPlayer ile oynatmak (en verimli, ama ses artırma/gece modu FFmpeg filtresine bağlı); KSPlayer'ın AVAudioUnitTimePitch'i hep zincirde; MEPlayerItem 20 Hz zamanlayıcı (KSPlayer içinde, fork gerekir).
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
