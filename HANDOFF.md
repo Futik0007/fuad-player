@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.21** (commit `a4c3009`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.23** (commit `8651e2a`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -83,6 +83,12 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - Kullanıcı diğer dillere çeviri istiyor → öneri: Apple Translation framework (iOS 18+, cihaz üzerinde, ücretsiz) ile normal oynatmada da çeviri; dil seçici (Almanca, Türkçe…). Gömülü altyazının tamamını önce FFmpeg ile çıkarıp toplu çevirmek gerekiyor. Kullanıcının onayı bekleniyor.
 - Infuse'un bilgileri TMDB'den geliyor (ekranda TMDB logosu, IMDb/RT puanları, oyuncu kadrosu, dizinin yazı logosu). Bizdeki TVmaze/iTunes aynısını veremez; TMDB için ücretsiz API anahtarı gerekiyor (kullanıcı kendisi almalı). Kullanıcının son ekran görüntülerinde başlık hâlâ "GOT" görünüyordu: 2.20 mi yüklüydü, bilgi çekme mi başarısız oldu, belli değil. Kontrol et.
 - Kullanıcının dosyası: `On My iPhone › Infuse › Sezon 2 › GOT.S02E01.BDRip.1080p.mkv` (Infuse'un klasörü; bizim kopyamız ayrı).
+
+## 6f. 2.22–2.23 (19 Aralık 18:35)
+- 2.22: Playback Info'da Video/Audio codec satırları (eskiden parçalar "seçili" değilse boş kalıyordu), App sürümü ve "Show info" (TVmaze sonucu / bulunamadıysa sebebi ve denenen aramalar) gösteriliyor.
+- Kullanıcının GOT S2 dosyası: **H.264 (Baseline diye görünüyor), 8-bit, 1080p, 23.98 fps, ~10 Mbps; ses AC3 5.1 640 kbps.** Yani Freestyle sorunu HEVC değil. TVmaze bilgisi çalışıyor ("Game of Thrones · The Old Gods and the New"); önceki "GOT" ekranları eski sürümdendi.
+- 2.23: AirPlay alıcısı kopyayı reddedince (`finished(error:)` veya `.error`, `retryAirPlayIfRefused`) bir kez altyazısız kopyayla (`.airplay3.nosubs.mp4`, `Remuxer.remux(includeSubtitles: false)`) aynı yerden tekrar deneniyor. Bu sırada FFmpeg motoruna dönülüyor, ses TV'de devam ediyor. Alıcının hatası Playback Info'da "AirPlay error" satırında (NSError domain/code, underlying, errorLog). İkinci deneme de başarısız olursa Ekran Yansıtma öneriliyor.
+- Altyazısız kopya da reddedilirse sıradaki şüpheliler: H.264 profil/seviye (Baseline 1080p 10 Mbps ilginç), AVPlayer'ın yerel dosyayı Samsung'a sunma biçimi. "AirPlay error" satırına bak.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
