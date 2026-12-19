@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.18** (commit `5189cda`, build 29) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.19** (commit `06d1e62`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -59,6 +59,13 @@ Tarih: 19 Aralık 2026 · Son sürüm: **2.18** (commit `5189cda`, build 29) · 
    - MP4/MOV dosyaları kopyasız gidiyor; ses EAC3/FLAC ise Freestyle'da yine düşebilir.
 
 **İlk yapılacak:** kullanıcı Güncelle'ye basıp 2.18'i kursun, sonra: pano görünümü, AirPlay'e geçince kaldığı yerden devam, ana ekrana dönünce PiP açılmaması, Freestyle'da MKV (H.264 ve HEVC ayrı ayrı).
+
+## 6c. 2.19 (19 Aralık) — kullanıcının 2.18 testinden sonra
+Kullanıcının 2.18 testinin sonuçları: AirPlay'e geçince kaldığı yerden devam ✔. Mac'e AirPlay: görüntü ✔, altyazı ✔, **ses yok**. Freestyle: hâlâ **"Cannot play"** (bu yazı AVPlayer'ın hatası, `finished(error:)` → errorText). Telefonda **altyazı AirPlay kapalıyken de görünmüyordu**. Altyazı menüsünde 3 "English" aynı anda işaretliydi. Ses menüsünde dil adı olmadan "Track 2" görünüyordu.
+- **Altyazı:** KSPlayer `addSubtitle(dataSouce:)` tekrarları elemiyor. Her motor değişiminde gömülü ve dış altyazılar listeye yeniden ekleniyordu; seçili altyazı ölü eski motora ait kalıyordu, bu yüzden hiç çizilmiyordu. Düzeltme: `switchEngine` seçimi `subtitleRestore`'a kaydediyor ve `subtitleModel.url = item.url` ile listeyi boşaltıyor; `selectPreferredSubtitle` önce bunu geri yüklüyor. `subtitleInfos` ayrıca subtitleID'ye göre tekrarları eliyor.
+- **AirPlay kopyası altyazıları** (mov_text) artık menüde `CopySubtitle` olarak listeleniyor, seçince TV'de değişiyor (`selectCopySubtitle(_:)`). Telefonda "Playing on <cihaz>" ekranı gösteriliyor (`showsAirPlayScreen`).
+- **Mac'te ses yok:** "Track 2" (dil yok) sesin kopyalandığını gösteriyordu, yani büyük ihtimalle AC3. Artık sadece ≤2 kanallı AAC kopyalanıyor; AC3 dahil gerisi stereo AAC'ye çevriliyor. Kopyalanan akışlara metadata (dil) da yazılıyor. Önbellek adı `.airplay3.mp4`.
+- **Freestyle:** codec bilgisi hâlâ bilinmiyor. Kullanıcıdan AirPlay kapalıyken Playback Info ekran görüntüsü iste. AC3→AAC değişikliği çözebilir; çözmezse altyazısız yeniden deneme veya HEVC→H.264 (AVAssetExportSession) seçenekleri var.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
