@@ -112,6 +112,9 @@ final class PlayerModel: ObservableObject {
     @Published private(set) var onExternalDisplay = false
 
     private var ticker: AnyCancellable?
+    private var backgroundWork: DispatchWorkItem?
+    private var lifecycleObservers: [NSObjectProtocol] = []
+    private var idleTimerOff: Bool?
     private var hideWork: DispatchWorkItem?
     private var lastSaved = Date.distantPast
     private var externalSubtitleURLs: [URL]
@@ -166,6 +169,69 @@ final class PlayerModel: ObservableObject {
         }
         ticker = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect().sink { [weak self] _ in
             Task { @MainActor in self?.tick() }
+        }
+        let center = NotificationCenter.default
+        lifecycleObservers = [
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.enteredBackground() }
+            },
+            center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.enteringForeground() }
+            },
+        ]
+    }
+
+    // MARK: - Power
+
+    /// The screen may lock while a video plays on the TV/Mac (like Infuse); during local playback it stays on.
+    private func updateIdleTimer() {
+        let off = isPlaying && !airPlayActive
+        guard off != idleTimerOff else { return }
+        idleTimerOff = off
+        UIApplication.shared.isIdleTimerDisabled = off
+    }
+
+    /// Listening with the screen locked: after a short while stop reading and decoding the picture
+    /// (nobody sees it), so only the sound is decoded. Quick app switches are not affected.
+    private func enteredBackground() {
+        backgroundWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.suspendVideo() }
+        backgroundWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
+    }
+
+    private func enteringForeground() {
+        backgroundWork?.cancel()
+        backgroundWork = nil
+        resumeVideo()
+    }
+
+    private func suspendVideo() {
+        guard UIApplication.shared.applicationState == .background, isPlaying, !airPlayActive, !onExternalDisplay,
+              let me = player as? KSMEPlayer, me.pipController?.isPictureInPictureActive != true,
+              let smooth = options as? SmoothOptions, !smooth.videoSuspended,
+              var track = me.tracks(mediaType: .video).first(where: { $0.isEnabled })
+        else { return }
+        smooth.videoSuspended = true
+        track.isEnabled = false
+        // Drop the queued pictures too (an exact seek, so the sound doesn't jump).
+        accurateSeek(to: now)
+    }
+
+    private func resumeVideo() {
+        guard let smooth = options as? SmoothOptions, smooth.videoSuspended else { return }
+        smooth.videoSuspended = false
+        guard let me = player as? KSMEPlayer, var track = me.tracks(mediaType: .video).first else { return }
+        track.isEnabled = true
+        accurateSeek(to: max(0, now))
+    }
+
+    private func accurateSeek(to time: Double) {
+        guard let layer = coordinator.playerLayer else { return }
+        let wasAccurate = options.isAccurateSeek
+        options.isAccurateSeek = true
+        layer.seek(time: time, autoPlay: coordinator.state.isPlaying) { [weak self] _ in
+            Task { @MainActor in self?.options.isAccurateSeek = wasAccurate }
         }
     }
 
@@ -288,8 +354,8 @@ final class PlayerModel: ObservableObject {
         if playing != isPlaying {
             isPlaying = playing
             updateNowPlaying(full: false)
-            UIApplication.shared.isIdleTimerDisabled = playing
         }
+        updateIdleTimer()
         updateSkipSegment()
         updateUpNext()
         checkSleepTimer()
@@ -1622,6 +1688,9 @@ final class PlayerModel: ObservableObject {
     }
 
     func close() {
+        backgroundWork?.cancel()
+        lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        lifecycleObservers = []
         releaseExternalDisplay()
         externalObserver?.cancel()
         cancelAirPlayCopy()
@@ -1765,6 +1834,13 @@ struct SubtitleMemory: Codable {
 final class SmoothOptions: KSOptions {
     /// Playing faster than ~1.2×: drop frames on an even pattern (show one, skip one at 2×).
     var fastMode = false
+    /// Screen locked, sound only: the picture is not read or decoded, so buffering looks at the sound alone.
+    var videoSuspended = false
+
+    override func playable(capacitys: [CapacityProtocol], isFirst: Bool, isSeek: Bool) -> LoadingState {
+        let used = videoSuspended ? capacitys.filter { $0.mediaType != .video } : capacitys
+        return super.playable(capacitys: used.isEmpty ? capacitys : used, isFirst: isFirst, isSeek: isSeek)
+    }
 
     override func videoClockSync(main: KSClock, nextVideoTime: TimeInterval, fps: Double, frameCount: Int) -> (Double, ClockProcessType) {
         let clock = main.time.seconds + CACurrentMediaTime() - main.lastMediaTime
