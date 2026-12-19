@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.30** (commit `e54996f`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.31** (commit `410dbc3`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -120,6 +120,14 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - **Idle timer düzeltmesi:** KSPlayerLayer.play() `isIdleTimerDisabled = true` yapıyor; `updateIdleTimer` artık gerçek değere bakıyor (2.29'daki önbellek bunu ezemiyordu).
 - **Kilit ekranı düğmeleri:** iOS kilit ekranı ve Denetim Merkezi için aynı düğmeleri gösteriyor, ayrı yapılamaz. Ayar: Settings → "Lock Screen Buttons" (varsayılan: Previous / Next Episode; skip komutları kapatılıyor, sonraki/önceki bölüm varsa). Süre çubuğu sürüklenerek ileri/geri hâlâ yapılabiliyor.
 - Samsung yine göstermezse sıradaki seçenek: altyazıyı görüntüye gömmek (H.264 yeniden kodlama → güç/kalite maliyeti) veya Ekran Yansıtma.
+
+## 6k. 2.31 (20 Aralık 00:45)
+- Kullanıcı 2.30'da: Samsung'da altyazı yine yok (Infuse aynı dosyada gösteriyor); Samsung'da "preparing" uzun sürüyor (Mac hızlı); Mac'te altyazı dili değişince altyazı kayboluyor, 10 sn geri basınca geliyor; Denetim Merkezi'nde ±10 sn daha önemli.
+- **Tespit (büyük olasılık):** VTT parçaları ilk istekte altyazıyı tüm dosyayı okuyarak çıkarıyordu (GB'larca okuma, saniyeler). Samsung altyazıyı bekleyip başlatıyor ve geç gelince bırakıyor; Mac'te yeni dil için de aynı gecikme → kayboluyor, sonra geliyor.
+- **2.31:** `SubtitleCache.swift` (yeni): tüm metin altyazılar tek geçişte (`SubtitleExtractor.extractAll`) okunup `Caches/Subtitles/<ad-boyut-zaman>.json`'a yazılıyor. HLS `vtt()` bunu kullanıyor (en çok 6 sn bekler). `startAirPlay` altyazı açıksa URL'yi vermeden önce en çok 12 sn bekliyor. Önceden hazırlık: yerel oynatma başlayınca 8 sn sonra (`prepareForAirPlay`, utility) ve uygulama açılınca Continue Watching'in ilk videosu (`Library.prepareLastPlayed`). `HLSSession.prepared` oturumu önbellekte tutuyor; `releasePieces()` kapanışta. Çeviri de önbelleği kullanıyor.
+- Cue ayarı: `position:50% align:center`.
+- Playback Info'da "TV asked: master · video · seg · subs a/b" satırı: Samsung altyazı listesini/parçalarını isteyip istemediği görülebilir (subs 0/0 ise TV hiç istemiyor → seçim sorunu; sayılar varsa biçim sorunu).
+- Kilit ekranı ayarı varsayılanı **Skip Seconds** (yeni anahtar `lockScreenEpisodes.v2`).
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
