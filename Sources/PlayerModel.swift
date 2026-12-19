@@ -3,6 +3,9 @@ import Combine
 import KSPlayer
 import MediaPlayer
 import SwiftUI
+#if canImport(Translation)
+import Translation
+#endif
 
 /// State and actions of the full-screen player. Wraps KSPlayer's coordinator and adds
 /// everything Infuse's player offers: zoom modes, aspect override, volume boost,
@@ -534,6 +537,134 @@ final class PlayerModel: ObservableObject {
         if remember { SubtitleMemory.save(info) }
     }
 
+    // MARK: Translated subtitles (Apple Translation, iOS 18+)
+
+    struct TranslationJob: Identifiable {
+        let id = UUID()
+        let source: String?
+        let target: String
+        let cues: [SubtitleCue]
+        let cacheURL: URL
+    }
+
+    @Published private(set) var translationJob: TranslationJob?
+    @Published private(set) var translationProgress: Double?
+
+    static let translationLanguages: [(code: String, name: String)] = [
+        ("de", "German"), ("tr", "Turkish"), ("en", "English"), ("ru", "Russian"), ("fr", "French"),
+        ("es", "Spanish"), ("it", "Italian"), ("nl", "Dutch"), ("pt", "Portuguese"), ("pl", "Polish"),
+        ("uk", "Ukrainian"), ("ar", "Arabic"), ("ja", "Japanese"), ("ko", "Korean"), ("zh", "Chinese"),
+    ]
+
+    /// Translation runs on the phone's own subtitle overlay (not while the picture is on AirPlay).
+    var canTranslate: Bool {
+        if #available(iOS 18.0, *) { return !usingCopySubtitles }
+        return false
+    }
+
+    /// The subtitle to translate: the one on screen, else the first embedded / external text track.
+    private func translationSource() -> (url: URL, stream: Int32?, language: String?, key: String)? {
+        let infos = subtitleInfos
+        let selected = coordinator.subtitleModel.selectedSubtitleInfo
+        let candidate = (selected is CueSubtitle ? nil : selected)
+            ?? infos.first { $0 is MediaPlayerTrack } ?? infos.first { $0 is URLSubtitleInfo }
+        if let track = candidate as? MediaPlayerTrack {
+            let language = track.languageCode.flatMap { $0.isEmpty ? nil : SubtitleMemory.normalize($0) }
+            return (item.url, Int32(track.trackID), language, "track\(track.trackID)")
+        }
+        if let file = candidate as? URLSubtitleInfo {
+            return (file.downloadURL, nil, SubtitleMemory.guessLanguage(file.name), file.downloadURL.lastPathComponent)
+        }
+        return nil
+    }
+
+    func translateSubtitles(to target: String) {
+        guard translationJob == nil, translationProgress == nil else { return }
+        guard let source = translationSource() else {
+            showToast("There is no text subtitle to translate.")
+            return
+        }
+        let name = Self.translationLanguages.first { $0.code == target }?.name ?? target
+        if source.language == target {
+            showToast("These subtitles are already in \(name).")
+            return
+        }
+        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Translations", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let safe = (item.id + "-" + source.key).replacingOccurrences(of: "/", with: "__")
+        let cacheURL = folder.appendingPathComponent("\(safe).\(target).json")
+        // Translated before: instant.
+        if let data = try? Data(contentsOf: cacheURL), let cues = try? JSONDecoder().decode([SubtitleCue].self, from: data) {
+            showTranslated(cues, target: target)
+            return
+        }
+        translationProgress = 0
+        showToast("Reading the subtitles…")
+        let url = source.url, stream = source.stream
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let result = Result { try SubtitleExtractor.extract(from: url, stream: stream) }
+            await MainActor.run {
+                guard let self else { return }
+                switch result {
+                case let .success(cues) where !cues.isEmpty:
+                    self.showToast("Translating subtitles to \(name)…")
+                    self.translationJob = TranslationJob(source: source.language, target: target, cues: cues, cacheURL: cacheURL)
+                case .success:
+                    self.translationProgress = nil
+                    self.showToast("These subtitles have no text to translate.")
+                case let .failure(error):
+                    self.translationProgress = nil
+                    self.showToast(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    #if canImport(Translation)
+    @available(iOS 18.0, *)
+    func runTranslation(_ session: TranslationSession) async {
+        guard let job = translationJob else { return }
+        defer {
+            translationJob = nil
+            translationProgress = nil
+        }
+        do {
+            try await session.prepareTranslation() // downloads the language once (iOS asks)
+            var translated = job.cues
+            let batch = 150
+            for startIndex in stride(from: 0, to: job.cues.count, by: batch) {
+                let range = startIndex ..< min(startIndex + batch, job.cues.count)
+                let requests = range.map { TranslationSession.Request(sourceText: job.cues[$0].text, clientIdentifier: String($0)) }
+                for response in try await session.translations(from: requests) {
+                    if let id = response.clientIdentifier.flatMap(Int.init), id < translated.count {
+                        translated[id].text = response.targetText
+                    }
+                }
+                translationProgress = Double(range.upperBound) / Double(job.cues.count)
+            }
+            if let data = try? JSONEncoder().encode(translated) { try? data.write(to: job.cacheURL, options: .atomic) }
+            showTranslated(translated, target: job.target)
+        } catch {
+            showToast("Translation failed: \(error.localizedDescription)")
+        }
+    }
+    #endif
+
+    /// The last translation, put back after an engine switch (AirPlay on / off empties the list).
+    private var lastTranslation: (cues: [SubtitleCue], target: String)?
+
+    private func showTranslated(_ cues: [SubtitleCue], target: String, quiet: Bool = false) {
+        lastTranslation = (cues, target)
+        let name = Self.translationLanguages.first { $0.code == target }?.name ?? target
+        let info = CueSubtitle(id: "translated-\(target)", name: "\(name) (Translated)", cues: cues)
+        coordinator.subtitleModel.addSubtitle(info: info)
+        let live = coordinator.subtitleModel.subtitleInfos.last { $0.subtitleID == info.subtitleID } ?? info
+        coordinator.subtitleModel.selectedSubtitleInfo = live
+        subtitleRestore = (id: live.subtitleID, memory: SubtitleMemory.make(live))
+        trackRevision += 1
+        if !quiet { showToast("\(name) subtitles ready") }
+    }
+
     // MARK: Subtitles across engine switches / AirPlay copy
 
     /// The subtitle that was on before the engine changed, put back once the new engine lists its tracks.
@@ -560,6 +691,7 @@ final class PlayerModel: ObservableObject {
 
     static func displayName(_ info: any SubtitleInfo) -> String {
         if let copy = info as? CopySubtitle { return copy.name }
+        if let translated = info as? CueSubtitle { return translated.name }
         if let track = info as? MediaPlayerTrack {
             var parts: [String] = []
             let language = languageName(track.languageCode)
@@ -627,6 +759,10 @@ final class PlayerModel: ObservableObject {
         if let restore = subtitleRestore, !(player is KSAVPlayer) {
             subtitleRestore = nil
             if restore.memory.off { return }
+            if restore.id?.hasPrefix("translated-") == true, let last = lastTranslation {
+                showTranslated(last.cues, target: last.target, quiet: true)
+                return
+            }
             if let match = infos.first(where: { restore.id != nil && $0.subtitleID == restore.id }) ?? restore.memory.bestMatch(in: infos) {
                 selectSubtitle(id: match.subtitleID, remember: false)
                 return

@@ -12,7 +12,7 @@ struct QuickMenu: View {
     var maxHeight: CGFloat = 300
     @State private var page: Section?
 
-    enum Section { case boost, speed, audio, subtitles }
+    enum Section { case boost, speed, audio, subtitles, translate }
 
     /// Five rows + four dividers + vertical padding always fit in `maxHeight` (no minimum that could
     /// push the last row out of the panel on a short landscape screen).
@@ -102,6 +102,7 @@ struct QuickMenu: View {
         case .speed: return "Playback Speed"
         case .audio: return "Audio"
         case .subtitles: return "Subtitles"
+        case .translate: return "Translate Subtitles"
         }
     }
 
@@ -162,9 +163,23 @@ struct QuickMenu: View {
                     }
                 }
             }
+            if model.canTranslate {
+                option(model.translationProgress.map { "Translating… \(Int($0 * 100))%" } ?? "Translate…",
+                       selected: false, icon: "character.bubble", returns: false) {
+                    withAnimation(.easeInOut(duration: 0.22)) { page = .translate }
+                }
+            }
             option("Add from Files…", selected: false, icon: "plus", returns: false) {
                 model.panel = nil
                 model.showSubtitleImporter = true
+            }
+        case .translate:
+            Text("Translated on this iPhone. The first time, iOS downloads the language.")
+                .font(.footnote).foregroundStyle(.white.opacity(0.6)).padding(.vertical, 6)
+            ForEach(PlayerModel.translationLanguages, id: \.code) { language in
+                option(language.name, selected: model.selectedSubtitleID == "translated-\(language.code)") {
+                    model.translateSubtitles(to: language.code)
+                }
             }
         }
     }

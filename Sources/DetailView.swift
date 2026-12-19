@@ -47,7 +47,19 @@ struct VideoDetailView: View {
 
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(item.displayTitle).font(.title2.weight(.bold))
+                        if let logo = item.metadata?.logoURL {
+                            // Title artwork like Infuse; the name stays readable until it loads.
+                            AsyncImage(url: logo) { phase in
+                                if let image = phase.image {
+                                    image.resizable().scaledToFit().frame(maxWidth: 260, maxHeight: 90, alignment: .leading)
+                                } else {
+                                    Text(item.displayTitle).font(.title2.weight(.bold))
+                                }
+                            }
+                            .accessibilityLabel(item.displayTitle)
+                        } else {
+                            Text(item.displayTitle).font(.title2.weight(.bold))
+                        }
                         if let detail = item.displayDetail { Text(detail).font(.headline).foregroundStyle(.secondary) }
                         Text(metaLine(item, info: info))
                             .font(.subheadline)
@@ -124,6 +136,14 @@ struct VideoDetailView: View {
                                         Button { library.play(sibling) } label: {
                                             VStack(alignment: .leading, spacing: 5) {
                                                 ThumbnailView(item: sibling)
+                                                    .overlay {
+                                                        if let still = sibling.metadata?.stillURL {
+                                                            AsyncImage(url: still) { phase in
+                                                                if let image = phase.image { image.resizable().scaledToFill() }
+                                                            }
+                                                        }
+                                                    }
+                                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                                     .overlay(
                                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                                                             .stroke(sibling == item ? Color.orange : .clear, lineWidth: 2)
@@ -202,8 +222,11 @@ struct VideoDetailView: View {
     /// Overview, genres, rating and air date from the online lookup (like Infuse's detail page).
     private func overviewSection(_ meta: MediaMetadata) -> some View {
         var facts: [String] = []
+        if let age = meta.contentRating { facts.append(age) }
         if !meta.genres.isEmpty { facts.append(meta.genres.prefix(3).joined(separator: ", ")) }
-        if let rating = meta.rating { facts.append(String(format: "★ %.1f", rating)) }
+        if let rating = meta.rating, rating > 0 {
+            facts.append(meta.source == "TMDB" ? "TMDB \(Int((rating * 10).rounded()))%" : String(format: "★ %.1f", rating))
+        }
         if let date = meta.airDate, !date.isEmpty { facts.append(date) }
         if let runtime = meta.runtime, runtime > 0 { facts.append("\(runtime) min") }
         return VStack(alignment: .leading, spacing: 8) {
@@ -219,7 +242,37 @@ struct VideoDetailView: View {
                 }
                 .font(.subheadline.weight(.semibold))
             }
-            Text("Information from \(meta.source)").font(.caption2).foregroundStyle(.tertiary)
+            if let cast = meta.cast, !cast.isEmpty {
+                Text("Cast").font(.headline).padding(.top, 6)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(cast, id: \.self) { person in
+                            VStack(spacing: 4) {
+                                AsyncImage(url: person.photoURL) { phase in
+                                    if let image = phase.image {
+                                        image.resizable().scaledToFill()
+                                    } else {
+                                        Image(systemName: "person.fill").font(.title2).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .frame(width: 64, height: 64)
+                                .background(Color(.secondarySystemBackground))
+                                .clipShape(Circle())
+                                Text(person.name).font(.caption.weight(.semibold)).lineLimit(2)
+                                if let role = person.character {
+                                    Text(role).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                            }
+                            .multilineTextAlignment(.center)
+                            .frame(width: 84)
+                        }
+                    }
+                }
+            }
+            Text(meta.source == "TMDB"
+                 ? "Information from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB."
+                 : "Information from \(meta.source)")
+                .font(.caption2).foregroundStyle(.tertiary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

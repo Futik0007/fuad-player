@@ -22,6 +22,16 @@ struct MediaMetadata: Codable, Equatable {
     var runtime: Int?
     var airDate: String?
     var source: String
+    // TMDB only (like Infuse): title logo, age rating ("TV-MA"), cast.
+    var logoURL: URL?
+    var contentRating: String?
+    var cast: [CastMember]?
+}
+
+struct CastMember: Codable, Equatable, Hashable {
+    var name: String
+    var character: String?
+    var photoURL: URL?
 }
 
 @MainActor
@@ -37,6 +47,15 @@ final class MetadataStore: ObservableObject {
     private var running = false
     /// Shows already downloaded in this session, by search text (all episodes of a season share one lookup).
     private var showCache: [String: TVShow?] = [:]
+    private var tmdbShowCache: [String: TMDBShow?] = [:]
+    private var tmdbSeasonCache: [String: [Int: TMDBEpisode]] = [:]
+    /// Every file seen, so a new TMDB key can look them all up again.
+    private var known: [String: VideoItem] = [:]
+
+    private var tmdbKey: String? {
+        let key = AppSettings.shared.tmdbKey
+        return key.isEmpty ? nil : key
+    }
     private let fileURL: URL
 
     private struct Saved: Codable {
@@ -73,13 +92,28 @@ final class MetadataStore: ObservableObject {
     func lookUp(_ items: [VideoItem]) {
         let retryAfter: TimeInterval = 3 * 86400
         let waiting = Set(queue.map(\.id))
-        for item in items where byItem[item.id] == nil && !waiting.contains(item.id) {
+        let wantTMDB = tmdbKey != nil
+        for item in items { known[item.id] = item }
+        for item in items where !waiting.contains(item.id) {
+            if let found = byItem[item.id], !(wantTMDB && found.source != "TMDB") { continue }
             if let missed = misses[item.id], Date().timeIntervalSince(missed) < retryAfter { continue }
             queue.append(item)
         }
         guard !running, !queue.isEmpty else { return }
         running = true
         Task { await run() }
+    }
+
+    /// The TMDB key was added / changed / removed: look everything up again.
+    func sourceChanged() {
+        misses = [:]
+        problems = [:]
+        showCache = [:]
+        tmdbShowCache = [:]
+        tmdbSeasonCache = [:]
+        if tmdbKey == nil { byItem = byItem.filter { $0.value.source != "TMDB" } }
+        save()
+        lookUp(Array(known.values))
     }
 
     /// Forget and look up again (e.g. after renaming a file).
@@ -99,6 +133,7 @@ final class MetadataStore: ObservableObject {
                 misses[item.id] = nil
                 problems[item.id] = nil
             } else {
+                // Keep older (TVmaze) info if a TMDB lookup failed.
                 misses[item.id] = Date()
                 problems[item.id] = Self.lastProblem
             }
@@ -119,6 +154,18 @@ final class MetadataStore: ObservableObject {
 
     private func fetch(_ item: VideoItem) async -> MediaMetadata? {
         let media = item.media
+        if let key = tmdbKey {
+            if let season = media.season, let episode = media.episode {
+                for query in Self.showQueries(for: item) {
+                    guard let show = await tmdbShow(query, key: key) else { continue }
+                    let episodes = await tmdbSeason(show.id, season: season, key: key)
+                    return show.metadata(episode: episodes[episode])
+                }
+            } else if media.episode == nil, let movie = await Self.tmdbMovie(title: media.title, year: media.year, key: key) {
+                return movie
+            }
+            // Not on TMDB (or no network): fall back to TVmaze / iTunes below.
+        }
         if let season = media.season, let episode = media.episode {
             for query in Self.showQueries(for: item) {
                 guard let show = await show(for: query) else { continue }
@@ -249,6 +296,154 @@ final class MetadataStore: ObservableObject {
             }
         }
         return show
+    }
+
+    // MARK: TMDB (with the user's own key)
+
+    struct TMDBShow {
+        var id: Int
+        var base: MediaMetadata
+
+        func metadata(episode: TMDBEpisode?) -> MediaMetadata {
+            var m = base
+            if let episode {
+                m.episodeTitle = episode.name
+                m.overview = episode.overview ?? base.showOverview
+                m.stillURL = episode.still
+                m.airDate = episode.airDate
+                m.runtime = episode.runtime ?? base.runtime
+                if let r = episode.rating, r > 0 { m.rating = r }
+            }
+            return m
+        }
+    }
+
+    struct TMDBEpisode {
+        var name: String?
+        var overview: String?
+        var still: URL?
+        var airDate: String?
+        var runtime: Int?
+        var rating: Double?
+    }
+
+    private func tmdbShow(_ query: String, key: String) async -> TMDBShow? {
+        let cacheKey = query.lowercased()
+        if let cached = tmdbShowCache[cacheKey] { return cached }
+        let found = await Self.loadTMDBShow(query: query, key: key)
+        tmdbShowCache[cacheKey] = found
+        return found
+    }
+
+    private func tmdbSeason(_ id: Int, season: Int, key: String) async -> [Int: TMDBEpisode] {
+        let cacheKey = "\(id)-\(season)"
+        if let cached = tmdbSeasonCache[cacheKey] { return cached }
+        var episodes: [Int: TMDBEpisode] = [:]
+        if let json = await Self.tmdbGet("tv/\(id)/season/\(season)", [:], key: key) as? [String: Any] {
+            for e in json["episodes"] as? [[String: Any]] ?? [] {
+                guard let number = e["episode_number"] as? Int else { continue }
+                episodes[number] = TMDBEpisode(
+                    name: e["name"] as? String, overview: nonEmpty(e["overview"]),
+                    still: Self.tmdbImage(e["still_path"], size: "w780"), airDate: e["air_date"] as? String,
+                    runtime: e["runtime"] as? Int, rating: e["vote_average"] as? Double)
+            }
+        }
+        tmdbSeasonCache[cacheKey] = episodes
+        return episodes
+    }
+
+    private func nonEmpty(_ value: Any?) -> String? {
+        guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
+
+    nonisolated private static func loadTMDBShow(query: String, key: String) async -> TMDBShow? {
+        guard let search = await tmdbGet("search/tv", ["query": query], key: key) as? [String: Any],
+              let results = search["results"] as? [[String: Any]]
+        else { return nil }
+        let hit = results.first { similar($0["name"] as? String ?? "", query) || similar($0["original_name"] as? String ?? "", query) }
+        guard let hit, let id = hit["id"] as? Int else {
+            lastProblem = results.isEmpty ? "TMDB: nothing for \"\(query)\"" : "TMDB: no close match for \"\(query)\""
+            return nil
+        }
+        guard let json = await tmdbGet("tv/\(id)", ["append_to_response": "content_ratings,images,credits",
+                                                     "include_image_language": "en,null"], key: key) as? [String: Any]
+        else { return nil }
+        let ratings = (json["content_ratings"] as? [String: Any])?["results"] as? [[String: Any]] ?? []
+        let rating = (ratings.first { $0["iso_3166_1"] as? String == "US" } ?? ratings.first { $0["iso_3166_1"] as? String == "TR" } ?? ratings.first)?["rating"] as? String
+        let base = MediaMetadata(
+            title: json["name"] as? String ?? query, episodeTitle: nil,
+            overview: (json["overview"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+            showOverview: (json["overview"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+            posterURL: tmdbImage(json["poster_path"], size: "w780"),
+            backdropURL: tmdbImage(json["backdrop_path"], size: "w1280"),
+            stillURL: nil,
+            year: (json["first_air_date"] as? String).flatMap { Int($0.prefix(4)) },
+            genres: (json["genres"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String },
+            rating: json["vote_average"] as? Double,
+            runtime: (json["episode_run_time"] as? [Int])?.first,
+            airDate: nil, source: "TMDB",
+            logoURL: logo(json["images"]), contentRating: rating.flatMap { $0.isEmpty ? nil : $0 },
+            cast: cast(json["credits"]))
+        return TMDBShow(id: id, base: base)
+    }
+
+    nonisolated private static func tmdbMovie(title: String, year: Int?, key: String) async -> MediaMetadata? {
+        var params = ["query": title]
+        if let year { params["year"] = String(year) }
+        guard let search = await tmdbGet("search/movie", params, key: key) as? [String: Any],
+              let results = search["results"] as? [[String: Any]]
+        else { return nil }
+        let hit = results.first { similar($0["title"] as? String ?? "", title) || similar($0["original_title"] as? String ?? "", title) }
+        guard let hit, let id = hit["id"] as? Int,
+              let json = await tmdbGet("movie/\(id)", ["append_to_response": "release_dates,images,credits",
+                                                         "include_image_language": "en,null"], key: key) as? [String: Any]
+        else { return nil }
+        let countries = (json["release_dates"] as? [String: Any])?["results"] as? [[String: Any]] ?? []
+        let us = countries.first { $0["iso_3166_1"] as? String == "US" } ?? countries.first
+        let certification = (us?["release_dates"] as? [[String: Any]] ?? [])
+            .compactMap { $0["certification"] as? String }.first { !$0.isEmpty }
+        let overview = (json["overview"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return MediaMetadata(
+            title: json["title"] as? String ?? title, episodeTitle: nil, overview: overview, showOverview: nil,
+            posterURL: tmdbImage(json["poster_path"], size: "w780"),
+            backdropURL: tmdbImage(json["backdrop_path"], size: "w1280"), stillURL: nil,
+            year: (json["release_date"] as? String).flatMap { Int($0.prefix(4)) },
+            genres: (json["genres"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String },
+            rating: json["vote_average"] as? Double, runtime: json["runtime"] as? Int, airDate: json["release_date"] as? String,
+            source: "TMDB", logoURL: logo(json["images"]), contentRating: certification, cast: cast(json["credits"]))
+    }
+
+    nonisolated private static func tmdbGet(_ path: String, _ params: [String: String], key: String) async -> Any? {
+        var components = URLComponents(string: "https://api.themoviedb.org/3/\(path)")
+        components?.queryItems = [URLQueryItem(name: "api_key", value: key), URLQueryItem(name: "language", value: "en-US")]
+            + params.map { URLQueryItem(name: $0.key, value: $0.value) }
+        guard let url = components?.url else { return nil }
+        let json = await getJSON(url)
+        if json == nil, lastProblem?.contains("401") == true { lastProblem = "TMDB: the API key was refused (401)" }
+        return json
+    }
+
+    nonisolated private static func tmdbImage(_ path: Any?, size: String) -> URL? {
+        guard let path = path as? String, !path.isEmpty else { return nil }
+        return URL(string: "https://image.tmdb.org/t/p/\(size)\(path)")
+    }
+
+    /// The show's title artwork ("GAME OF THRONES" logo), English or language-neutral first.
+    nonisolated private static func logo(_ images: Any?) -> URL? {
+        let logos = (images as? [String: Any])?["logos"] as? [[String: Any]] ?? []
+        let pick = logos.first { $0["iso_639_1"] as? String == "en" } ?? logos.first
+        return tmdbImage(pick?["file_path"], size: "w500")
+    }
+
+    nonisolated private static func cast(_ credits: Any?) -> [CastMember]? {
+        let list = (credits as? [String: Any])?["cast"] as? [[String: Any]] ?? []
+        let members = list.prefix(15).compactMap { c -> CastMember? in
+            guard let name = c["name"] as? String else { return nil }
+            return CastMember(name: name, character: (c["character"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                              photoURL: tmdbImage(c["profile_path"], size: "w185"))
+        }
+        return members.isEmpty ? nil : members
     }
 
     // MARK: iTunes (movies)

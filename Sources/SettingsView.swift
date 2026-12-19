@@ -211,6 +211,18 @@ private struct GeneralSettings: View {
                 Toggle("Watched Indicators", isOn: $s.watchedIndicators)
                 Toggle("Grid Layout in Files", isOn: $s.gridLayout)
             }
+            Section {
+                TextField("TMDB API Key", text: $s.tmdbKey)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.body.monospaced())
+            } header: {
+                Text("Show & Movie Info")
+            } footer: {
+                Text(s.tmdbKey.isEmpty
+                     ? "Names, episode titles and artwork come from TVmaze and iTunes. Paste your TMDB API key (themoviedb.org › Settings › API) for the same info as Infuse: logos, cast, ratings. The key stays on this phone."
+                     : "Info comes from TMDB. The key stays on this phone.")
+            }
         }
         .navigationTitle("General")
     }

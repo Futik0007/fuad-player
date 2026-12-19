@@ -192,6 +192,7 @@ struct PlayerScreen: View {
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .background(VolumeViewHost().frame(width: 1, height: 1).opacity(0.01))
+        .background(TranslationHost(model: model))
         .sheet(isPresented: $model.showAdvanced, onDismiss: { model.scheduleHide() }) {
             AdvancedOptionsView(model: model)
         }

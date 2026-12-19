@@ -54,6 +54,16 @@ final class AppSettings: ObservableObject {
 
     // Library
     @Published var showFilenames: Bool { didSet { save(showFilenames, "showFilenames") } }
+    /// The user's own TMDB API key (v3). With it, show / movie info comes from TMDB like in Infuse.
+    /// Kept only on this phone (the repository is public).
+    @Published var tmdbKey: String {
+        didSet {
+            let trimmed = tmdbKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed != tmdbKey { tmdbKey = trimmed; return }
+            save(tmdbKey, "tmdbKey")
+            MetadataStore.shared.sourceChanged()
+        }
+    }
     @Published var watchedIndicators: Bool { didSet { save(watchedIndicators, "watchedIndicators") } }
     @Published var gridLayout: Bool { didSet { save(gridLayout, "gridLayout") } }
 
@@ -86,6 +96,7 @@ final class AppSettings: ObservableObject {
         subBold = d.object(forKey: "subBold") as? Bool ?? false
         subPosition = d.object(forKey: "subPosition") as? Double ?? 0
         showFilenames = d.object(forKey: "showFilenames") as? Bool ?? false
+        tmdbKey = d.string(forKey: "tmdbKey") ?? ""
         watchedIndicators = d.object(forKey: "watchedIndicators") as? Bool ?? true
         gridLayout = d.object(forKey: "gridLayout") as? Bool ?? false
     }
