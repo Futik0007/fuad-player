@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.20** (commit `418b471`, build 31) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.21** (commit `a4c3009`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -76,6 +76,13 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - **Mac uzaktan kumanda (Infuse'da yok):** `mac-remote/` (Swift, LaunchAgent, Bonjour `_fuadremote._tcp`, CoreAudio ses + DisplayServices parlaklık; ayrı workflow `mac-remote.yml` → `mac-remote` release). Kurulum: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/mac-remote/install.sh | bash` (şifre gerekmez). Uygulama: `MacRemote.swift`. AirPlay hedefi Mac'in adıyla eşleşince (`remoteMac`) ses tuşları Mac sesini 1/16 adımla değiştiriyor (telefonun AirPlay sesi sabit tutuluyor, `pinnedVolume`), ses çubuğu ve sağ kaydırma Mac sesini, sol kaydırma Mac parlaklığını ayarlıyor. Info.plist'e `NSLocalNetworkUsageDescription` ve `NSBonjourServices` eklendi. Test edilmedi; macOS yerel ağ izni yardımcının duyurusunu engelleyebilir.
 - **Hâlâ açık:** Freestyle "Cannot play" (büyük ihtimalle HEVC; Samsung/LG AirPlay HEVC'yi genelde reddediyor, H.264 sorunsuz. Playback Info bekleniyor; çözüm H.264'e çevirmek ya da Ekran Yansıtma). Rusça çalışan ama Dutch/French çalışmayan altyazılar (kaynakları bilinmiyor, liste ekran görüntüsü bekleniyor).
 - Console.app'i Claude açmıştı (bu klasöre erişmek için); kullanıcıya bunun macOS'un kendi uygulaması olduğu söylendi.
+
+## 6e. 2.21 ve altyazı çevirileri (19 Aralık 18:10)
+- AirPlay kopya modunda (AVPlayer) altyazı menüsünde "Russian/Dutch/French … Translated" görünüyordu. Bunlar dosyada yok: iOS 27'nin cihaz üzerinde İngilizce altyazıdan ürettiği çeviriler (WWDC26 oturum 256). Sadece Apple'ın oynatıcısında (AVPlayer) çıkıyorlar, bizim FFmpeg motorunda çıkmıyorlar. Rusça çalışıyor, Dutch/French çalışmıyor; büyük ihtimalle o dillerin çeviri paketi telefonda yok (doğrulanmadı). Dosyada sadece 1 İngilizce altyazı var.
+- 2.21: kopya altyazılarının adları temizlendi ("Russian (Translated)"; `public.machine-generated` özelliği veya adındaki "translated").
+- Kullanıcı diğer dillere çeviri istiyor → öneri: Apple Translation framework (iOS 18+, cihaz üzerinde, ücretsiz) ile normal oynatmada da çeviri; dil seçici (Almanca, Türkçe…). Gömülü altyazının tamamını önce FFmpeg ile çıkarıp toplu çevirmek gerekiyor. Kullanıcının onayı bekleniyor.
+- Infuse'un bilgileri TMDB'den geliyor (ekranda TMDB logosu, IMDb/RT puanları, oyuncu kadrosu, dizinin yazı logosu). Bizdeki TVmaze/iTunes aynısını veremez; TMDB için ücretsiz API anahtarı gerekiyor (kullanıcı kendisi almalı). Kullanıcının son ekran görüntülerinde başlık hâlâ "GOT" görünüyordu: 2.20 mi yüklüydü, bilgi çekme mi başarısız oldu, belli değil. Kontrol et.
+- Kullanıcının dosyası: `On My iPhone › Infuse › Sezon 2 › GOT.S02E01.BDRip.1080p.mkv` (Infuse'un klasörü; bizim kopyamız ayrı).
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
