@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.19** (commit `06d1e62`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.20** (commit `418b471`, build 31) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -29,6 +29,8 @@ Tarih: 19 Aralık 2026 · Son sürüm: **2.19** (commit `06d1e62`) · Dil: kulla
 | Library / LibraryView / FilesView / DetailView | Kütüphane, Ana sayfa rafları, dosyalar, arama, detay |
 | SettingsView / AppSettings | Ayarlar (UserDefaults) |
 | Thumbnails / PhotosImport / Updater / Orientation | Küçük resimler, Fotoğraflar'dan içe aktarma, güncelleme, yön kilidi + AppDelegate |
+| Metadata.swift | Çevrimiçi dizi/film bilgisi (TVmaze, iTunes), `displayTitle` vb. |
+| MacRemote.swift | Mac Remote istemcisi (Bonjour + TCP), Mac ses/parlaklık |
 
 ## 4. Önemli teknik tuzaklar (KSPlayer)
 - `KSVideoPlayer`'a **`.id(...)` koyma**: görünüm yeniden yaratılınca eski coordinator yeni oynatıcıyı sıfırlıyor ve video donuyor (2.15'te düzeltildi). Motor değişimi `playerLayer.set(url:options:)` ile yerinde yapılıyor (`switchEngine`).
@@ -66,6 +68,14 @@ Kullanıcının 2.18 testinin sonuçları: AirPlay'e geçince kaldığı yerden 
 - **AirPlay kopyası altyazıları** (mov_text) artık menüde `CopySubtitle` olarak listeleniyor, seçince TV'de değişiyor (`selectCopySubtitle(_:)`). Telefonda "Playing on <cihaz>" ekranı gösteriliyor (`showsAirPlayScreen`).
 - **Mac'te ses yok:** "Track 2" (dil yok) sesin kopyalandığını gösteriyordu, yani büyük ihtimalle AC3. Artık sadece ≤2 kanallı AAC kopyalanıyor; AC3 dahil gerisi stereo AAC'ye çevriliyor. Kopyalanan akışlara metadata (dil) da yazılıyor. Önbellek adı `.airplay3.mp4`.
 - **Freestyle:** codec bilgisi hâlâ bilinmiyor. Kullanıcıdan AirPlay kapalıyken Playback Info ekran görüntüsü iste. AC3→AAC değişikliği çözebilir; çözmezse altyazısız yeniden deneme veya HEVC→H.264 (AVAssetExportSession) seçenekleri var.
+
+## 6d. 2.20 (19 Aralık akşam)
+Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni bildirdikleri:
+- **Ayarlar panosu taşıyordu** (son satır kesik): satır yüksekliğinin 40 pt alt sınırı vardı, kullanılabilir yükseklik ~200 pt'ydi. Artık `rowHeight = (maxHeight-18)/5` (30–54), pano = 5×satır+18.
+- **İsim/açıklama Infuse'dan eksik:** sebep, bizim adı sadece dosya adından çıkarmamız ("GOT.S02E06…" → "GOT"). Infuse çevrimiçi veritabanı kullanıyor. `Metadata.swift` eklendi: diziler TVmaze'den (anahtarsız; `singlesearch?embed=episodes` + `/shows/{id}/images` arka plan), filmler iTunes Search'ten. Sorgu sırası: kısaltma tablosu (GOT→Game of Thrones…), dosya adı, klasör adları. Sonuçlar diskte (`Application Support/metadata.v1.json`), bulunamayanlar 3 gün sonra tekrar deneniyor. Gösterim yerleri: `displayTitle` / `displayDetail` ("S2 • E1 - The North Remembers") / `displayShort` / `episodeLine`; detay sayfasında arka plan görseli, açıklama, tür, puan ve "Information from TVmaze"; AirPlay ekranında bulanık arka plan. Bu ortamdan TVmaze'e erişim kapalı, sadece belgelerden doğrulandı; telefonda test edilmedi.
+- **Mac uzaktan kumanda (Infuse'da yok):** `mac-remote/` (Swift, LaunchAgent, Bonjour `_fuadremote._tcp`, CoreAudio ses + DisplayServices parlaklık; ayrı workflow `mac-remote.yml` → `mac-remote` release). Kurulum: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/mac-remote/install.sh | bash` (şifre gerekmez). Uygulama: `MacRemote.swift`. AirPlay hedefi Mac'in adıyla eşleşince (`remoteMac`) ses tuşları Mac sesini 1/16 adımla değiştiriyor (telefonun AirPlay sesi sabit tutuluyor, `pinnedVolume`), ses çubuğu ve sağ kaydırma Mac sesini, sol kaydırma Mac parlaklığını ayarlıyor. Info.plist'e `NSLocalNetworkUsageDescription` ve `NSBonjourServices` eklendi. Test edilmedi; macOS yerel ağ izni yardımcının duyurusunu engelleyebilir.
+- **Hâlâ açık:** Freestyle "Cannot play" (büyük ihtimalle HEVC; Samsung/LG AirPlay HEVC'yi genelde reddediyor, H.264 sorunsuz. Playback Info bekleniyor; çözüm H.264'e çevirmek ya da Ekran Yansıtma). Rusça çalışan ama Dutch/French çalışmayan altyazılar (kaynakları bilinmiyor, liste ekran görüntüsü bekleniyor).
+- Console.app'i Claude açmıştı (bu klasöre erişmek için); kullanıcıya bunun macOS'un kendi uygulaması olduğu söylendi.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
