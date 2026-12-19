@@ -1190,9 +1190,15 @@ final class PlayerModel: ObservableObject {
         let language = (selected as? MediaPlayerTrack)?.languageCode.flatMap { $0.isEmpty ? nil : SubtitleMemory.normalize($0) }
             ?? selected.flatMap { SubtitleMemory.guessLanguage($0.name) }
         airPlaySubtitle = (selected != nil, language)
-        playbackURL = url
-        switchEngine(to: KSAVPlayer.self)
-        showToast("AirPlay: picture and sound on the TV")
+        // Give AVPlayer an http address on the phone's Wi-Fi instead of the file: TVs and projectors
+        // (Samsung, LG …) only play what they can fetch themselves, like they do from Infuse.
+        Task { @MainActor [weak self] in
+            let served = await AirPlayServer.shared.url(for: url)
+            guard let self, self.airPlayActive else { return }
+            self.playbackURL = served ?? url
+            self.switchEngine(to: KSAVPlayer.self)
+            self.showToast("AirPlay: picture and sound on \(self.airPlayDeviceName)")
+        }
     }
 
     /// The AirPlay receiver refused the MP4 copy ("Cannot play"; Samsung / LG TVs and projectors).
@@ -1398,6 +1404,7 @@ final class PlayerModel: ObservableObject {
         cancelAirPlayCopy()
         // The AirPlay copy can be several GB: don't keep it around.
         try? FileManager.default.removeItem(at: Self.airPlayFolder)
+        AirPlayServer.shared.stop()
         UserDefaults.standard.removeObject(forKey: "airplay.done")
         saveProgress()
         KSOptions.firstPlayerType = KSMEPlayer.self

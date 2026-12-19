@@ -42,7 +42,10 @@ targets:
         UIBackgroundModes: [audio]
         UIFileSharingEnabled: true
         NSPhotoLibraryAddUsageDescription: Fuad Player saves video screenshots to your photo library.
-        NSLocalNetworkUsageDescription: Fuad Player finds your Mac on the local network so the volume buttons and swipes can control its volume and brightness during AirPlay.
+        NSLocalNetworkUsageDescription: Fuad Player sends videos to AirPlay TVs over your Wi-Fi and finds your Mac so the volume buttons and swipes can control it during AirPlay.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoadsForMedia: true
         NSBonjourServices: [_fuadremote._tcp]
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
@@ -87,7 +90,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.futik0007.fuadplayer
         PRODUCT_NAME: FuadPlayer
-        MARKETING_VERSION: "2.23"
+        MARKETING_VERSION: "2.24"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
