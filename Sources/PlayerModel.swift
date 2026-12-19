@@ -96,6 +96,10 @@ final class PlayerModel: ObservableObject {
     /// until the user taps "Send Picture" (the device may be a speaker or a Mac, not a TV).
     @Published private(set) var airPlaySoundOnly = false
     private var remuxTask: Task<Void, Never>?
+    /// Files whose AirPlay copy is made without subtitle tracks (a TV refused the one with them).
+    private static var plainAirPlayItems = Set<String>()
+    /// What the AirPlay receiver said when it refused the video (Playback Info).
+    @Published private(set) var airPlayError: String?
 
     var currentURL: URL { playbackURL ?? item.url }
     private var routeObserver: NSObjectProtocol?
@@ -221,6 +225,7 @@ final class PlayerModel: ObservableObject {
                 self?.updateNowPlaying(full: true)
             }
         case .error:
+            if retryAirPlayIfRefused(nil) { break }
             resumeAt = nil
             errorText = "This file couldn't be played."
             isBuffering = false
@@ -236,6 +241,7 @@ final class PlayerModel: ObservableObject {
 
     func finished(error: Error?) {
         if let error {
+            if retryAirPlayIfRefused(error) { return }
             errorText = error.localizedDescription
             return
         }
@@ -928,6 +934,7 @@ final class PlayerModel: ObservableObject {
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         rows.append(("App", "\(version) (\(build))"))
         rows.append(("Show info", MetadataStore.shared.status(for: item)))
+        if let airPlayError { rows.append(("AirPlay error", airPlayError)) }
         return rows
     }
 
@@ -1073,7 +1080,9 @@ final class PlayerModel: ObservableObject {
     private func startAirPlayCopy() {
         guard remuxTask == nil else { return }
         let source = item.url
-        let target = Self.airPlayFolder.appendingPathComponent(item.id.replacingOccurrences(of: "/", with: "__") + ".airplay3.mp4")  // v3 (2.19): AAC audio (AC3 too) + faststart
+        let plain = Self.plainAirPlayItems.contains(item.id)
+        // v3 (2.19): AAC audio (AC3 too) + faststart; ".nosubs": without subtitle tracks
+        let target = Self.airPlayFolder.appendingPathComponent(item.id.replacingOccurrences(of: "/", with: "__") + (plain ? ".airplay3.nosubs.mp4" : ".airplay3.mp4"))
         // Reuse a finished copy of this file
         if let attrs = try? FileManager.default.attributesOfItem(atPath: target.path),
            (attrs[.size] as? Int64 ?? 0) > 1_000_000,
@@ -1096,7 +1105,7 @@ final class PlayerModel: ObservableObject {
         airPlayProgress = 0
         remuxTask = Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                try Remuxer.remux(input: source, output: target, preferredAudio: audioStream, progress: { p in
+                try Remuxer.remux(input: source, output: target, preferredAudio: audioStream, includeSubtitles: !plain, progress: { p in
                     Task { @MainActor in self?.airPlayProgress = p }
                 }, isCancelled: {
                     // Read on the remux thread; the flag is only set from the main actor.
@@ -1184,6 +1193,42 @@ final class PlayerModel: ObservableObject {
         playbackURL = url
         switchEngine(to: KSAVPlayer.self)
         showToast("AirPlay: picture and sound on the TV")
+    }
+
+    /// The AirPlay receiver refused the MP4 copy ("Cannot play"; Samsung / LG TVs and projectors).
+    /// The first time, make a copy without subtitle tracks and try again from the same position.
+    /// Returns true when a retry was started (no error shown then).
+    private func retryAirPlayIfRefused(_ error: Error?) -> Bool {
+        guard airPlayActive, playbackURL != nil, player is KSAVPlayer else { return false }
+        airPlayError = Self.describe(error, item: (player as? KSAVPlayer)?.player.currentItem)
+        guard !Self.plainAirPlayItems.contains(item.id) else {
+            errorText = "\(airPlayDeviceName) can't play this over AirPlay. Screen Mirroring (Control Center) works with every TV."
+            return true
+        }
+        Self.plainAirPlayItems.insert(item.id)
+        // Keep the position: the refused player reports 0, and resumeAt stays set so nothing overwrites `now`.
+        if resumeAt == nil, now > 1 { resumeAt = now }
+        resumePlaying = true
+        playbackURL = nil
+        switchEngine(to: KSMEPlayer.self) // sound keeps playing on the TV while the new copy is made
+        showToast("\(airPlayDeviceName) refused the video. Trying again without subtitles…")
+        startAirPlayCopy()
+        return true
+    }
+
+    private static func describe(_ error: Error?, item: AVPlayerItem?) -> String {
+        var parts: [String] = []
+        if let error = error ?? item?.error {
+            let ns = error as NSError
+            parts.append("\(ns.domain) \(ns.code): \(ns.localizedDescription)")
+            if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+                parts.append("← \(underlying.domain) \(underlying.code)")
+            }
+        }
+        if let event = item?.errorLog()?.events.last {
+            parts.append("log: \(event.errorDomain) \(event.errorStatusCode) \(event.errorComment ?? "")")
+        }
+        return parts.isEmpty ? "unknown" : parts.joined(separator: " ")
     }
 
     private func cancelAirPlayCopy() {

@@ -27,8 +27,9 @@ enum Remuxer {
     }
 
     /// - Parameter preferredAudio: stream index of the audio track the user is listening to.
-    static func remux(input: URL, output: URL, preferredAudio: Int32?, progress: @escaping (Double) -> Void,
-                      isCancelled: @escaping () -> Bool) throws
+    /// - Parameter includeSubtitles: false for TVs that refuse an MP4 with text subtitle tracks.
+    static func remux(input: URL, output: URL, preferredAudio: Int32?, includeSubtitles: Bool = true,
+                      progress: @escaping (Double) -> Void, isCancelled: @escaping () -> Bool) throws
     {
         var inputContext: UnsafeMutablePointer<AVFormatContext>?
         guard avformat_open_input(&inputContext, input.path, nil, nil) == 0, let ictx = inputContext else {
@@ -65,7 +66,9 @@ enum Remuxer {
         // AVPlayer can show them on the phone and on the Apple TV. Picture subtitles (PGS) can't be.
         let textSubtitleCodecs: [AVCodecID] = [AV_CODEC_ID_SUBRIP, AV_CODEC_ID_SRT, AV_CODEC_ID_ASS, AV_CODEC_ID_SSA,
                                                AV_CODEC_ID_TEXT, AV_CODEC_ID_WEBVTT, AV_CODEC_ID_MOV_TEXT]
-        let subtitleIndexes = (0 ..< count).filter { type($0) == AVMEDIA_TYPE_SUBTITLE && textSubtitleCodecs.contains(codec($0)) }
+        let subtitleIndexes = includeSubtitles
+            ? (0 ..< count).filter { type($0) == AVMEDIA_TYPE_SUBTITLE && textSubtitleCodecs.contains(codec($0)) }
+            : []
 
         try? FileManager.default.removeItem(at: output)
         var outputContext: UnsafeMutablePointer<AVFormatContext>?
