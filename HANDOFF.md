@@ -60,12 +60,12 @@ Tarih: 19 Aralık 2026 · Son sürüm: **2.18** (commit `5189cda`, build 29) · 
 
 **İlk yapılacak:** kullanıcı Güncelle'ye basıp 2.18'i kursun, sonra: pano görünümü, AirPlay'e geçince kaldığı yerden devam, ana ekrana dönünce PiP açılmaması, Freestyle'da MKV (H.264 ve HEVC ayrı ayrı).
 
-## 7. Mac servisi — iPhone bağlantısı (`Fuad Player/iPhone Link/`, repoda değil, sadece Mac'te)
-- `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir, arka planda, düşük öncelik). Kurulum `Install.command`, kaldırma `Uninstall.command`.
-- usbmuxd'ye sorar, telefonun lockdown portuna gerçekten bağlanmayı dener; cevap yoksa usbmuxd'yi yeniden başlatır. Geri çekilme: 2/4/8/16 dk, sonra 30 dk.
-- Log: `/var/log/fuad-iphone-link.log`, durum: `/var/db/fuad-iphone-link.state`.
-- `iPhone Geri Getir.command`: Finder'da eject edilen iPhone'u kablosuz geri getirir (AMPDevicesAgent + usbmuxd yeniden başlatma, Mac şifresi sorar). Henüz kullanıcı tarafından denenmedi.
-- Bilinmesi gereken: iOS, Wi-Fi senkronu yalnızca telefon **kilidi açıkken veya şarjdayken** duyurur. Mac'te VPN açıksa telefon bulunamaz. iPhone Mirroring açıkken de telefon listeden düşebilir.
+## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
+- `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
+- 19 Aralık: 2.18 güncellemesi Finder'da telefon görünmezken geldi; kayıtta 13:31:42 usbmuxd yeniden başlatma → 13:32:44 "reachable again", yani servis işe yarıyor. Ama v1 günde ~140 kez yeniden başlatıyordu → **v2** yazıldı (3 dk bekleme, 15 dk kararlılık şartı, AltServer meşgulken / iPhone Mirroring açıkken dokunmaz). Kullanıcı v2'yi kurdu mu, kaydı bir gün sonra kontrol et.
+- Kayıt okumak için: oturuma `/private/var/log` sadece-okuma izni istenebilir (device_request_folder_access), `$HOME/mnt/log/fuad-iphone-link.log`.
+- Mac'teki `Fuad Player/iPhone Link/` klasörü eski v1 kopyası; ona yazılmıyor.
+- Bilinmesi gereken: iOS Wi-Fi senkronu yalnızca telefon **kilidi açıkken veya şarjdayken** duyurur. Mac'te VPN açıksa telefon bulunamaz. iPhone Mirroring açıkken de telefon listeden düşebilir.
 
 ## 8. Çalışma kuralları
 - Şifre, 2FA, kodları kullanıcı kendisi girer; asla yazma. Hesap açma.
