@@ -15,9 +15,10 @@ struct FuadPlayerApp: App {
         KSOptions.isAutoPlay = true
         KSOptions.isSeekedAutoPlay = true
         KSOptions.hardwareDecode = true
-        // Keep playing / go to Picture in Picture when the app goes to the background.
+        // Keep playing in the background. Picture in Picture only opens from the mini player button
+        // (or the "Picture in Picture on Home" setting).
         KSOptions.canBackgroundPlay = true
-        KSOptions.canStartPictureInPictureAutomaticallyFromInline = true
+        KSOptions.canStartPictureInPictureAutomaticallyFromInline = false
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, policy: .default)
     }
 

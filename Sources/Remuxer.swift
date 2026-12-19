@@ -2,10 +2,15 @@ import Foundation
 import Libavcodec
 import Libavformat
 import Libavutil
+import Libswresample
 
 /// Copies the video and one audio stream of an MKV (or any FFmpeg-readable file) into an MP4
-/// without re-encoding, so AVPlayer can open it and send picture + sound over AirPlay
+/// without re-encoding the video, so AVPlayer can open it and send picture + sound over AirPlay
 /// (this is what Infuse does). Takes roughly as long as reading the file once.
+///
+/// Audio: AAC (stereo) and AC3 are copied; anything else (E-AC3, DTS, TrueHD, FLAC, Opus, 5.1 AAC …)
+/// is converted to stereo AAC, because TVs and projectors with AirPlay (Samsung, LG …) refuse the
+/// rest with "cannot play". The MP4 is written with its index at the front (faststart).
 enum Remuxer {
     enum Failure: LocalizedError {
         case open, noVideo, unsupportedVideo, noAudio, output, cancelled
@@ -14,7 +19,7 @@ enum Remuxer {
             case .open: return "Couldn't open the file."
             case .noVideo: return "The file has no video."
             case .unsupportedVideo: return "This video codec can't be sent over AirPlay."
-            case .noAudio: return "This audio format (e.g. DTS / TrueHD) can't be sent over AirPlay."
+            case .noAudio: return "This audio format can't be sent over AirPlay."
             case .output: return "Couldn't prepare the AirPlay copy."
             case .cancelled: return "Cancelled."
             }
@@ -47,17 +52,17 @@ enum Remuxer {
         guard let videoIndex else { throw Failure.noVideo }
         guard videoCodecs.contains(codec(videoIndex)) else { throw Failure.unsupportedVideo }
 
-        // Audio: the track being listened to if AVPlayer supports it, otherwise the first supported one
-        let audioCodecs: [AVCodecID] = [AV_CODEC_ID_AAC, AV_CODEC_ID_AC3, AV_CODEC_ID_EAC3, AV_CODEC_ID_MP3, AV_CODEC_ID_ALAC, AV_CODEC_ID_FLAC, AV_CODEC_ID_OPUS]
-        let audioCandidates = (0 ..< count).filter { type($0) == AVMEDIA_TYPE_AUDIO && audioCodecs.contains(codec($0)) }
-        var audioIndex: Int?
-        if let p = preferredAudio.map(Int.init), audioCandidates.contains(p) { audioIndex = p }
-        if audioIndex == nil {
-            audioIndex = audioCandidates.first { ((stream($0)?.pointee.disposition ?? 0) & AV_DISPOSITION_DEFAULT) != 0 } ?? audioCandidates.first
+        // Audio: the track being listened to, otherwise the default / first one.
+        func channels(_ i: Int) -> Int32 { stream(i)?.pointee.codecpar.pointee.ch_layout.nb_channels ?? 0 }
+        func copyable(_ i: Int) -> Bool {
+            codec(i) == AV_CODEC_ID_AC3 || (codec(i) == AV_CODEC_ID_AAC && channels(i) <= 2)
         }
-        let hasAnyAudio = (0 ..< count).contains { type($0) == AVMEDIA_TYPE_AUDIO }
-        if hasAnyAudio, audioIndex == nil { throw Failure.noAudio }
-
+        let audioStreams = (0 ..< count).filter { type($0) == AVMEDIA_TYPE_AUDIO }
+        var audioIndex: Int?
+        if let p = preferredAudio.map(Int.init), audioStreams.contains(p) { audioIndex = p }
+        if audioIndex == nil {
+            audioIndex = audioStreams.first { ((stream($0)?.pointee.disposition ?? 0) & AV_DISPOSITION_DEFAULT) != 0 } ?? audioStreams.first
+        }
         // Text subtitles (SRT / ASS / WebVTT …) are converted to MP4's own text format (mov_text) so
         // AVPlayer can show them on the phone and on the Apple TV. Picture subtitles (PGS) can't be.
         let textSubtitleCodecs: [AVCodecID] = [AV_CODEC_ID_SUBRIP, AV_CODEC_ID_SRT, AV_CODEC_ID_ASS, AV_CODEC_ID_SSA,
@@ -75,8 +80,36 @@ enum Remuxer {
             avformat_free_context(octx)
         }
 
+        // Convert the audio to AAC when it can't be copied as is.
+        var transcoder: AudioTranscoder?
+        defer { transcoder?.close() }
+        if let index = audioIndex, !copyable(index), let ist = stream(index) {
+            let globalHeader = (octx.pointee.oformat.pointee.flags & AVFMT_GLOBALHEADER) != 0
+            transcoder = AudioTranscoder(input: ist, globalHeader: globalHeader)
+            if transcoder == nil {
+                // No decoder for it: fall back to a track that can be copied (or the old behaviour).
+                let fallbackCodecs: [AVCodecID] = [AV_CODEC_ID_AAC, AV_CODEC_ID_AC3, AV_CODEC_ID_EAC3, AV_CODEC_ID_MP3]
+                if let other = audioStreams.first(where: copyable) {
+                    audioIndex = other
+                } else if !fallbackCodecs.contains(codec(index)) {
+                    throw Failure.noAudio
+                }
+            }
+        }
+
         var map = [Int32](repeating: -1, count: count)
+        // Video first, then audio (copied, or the AAC conversion).
         for index in [videoIndex, audioIndex].compactMap({ $0 }) {
+            if index == audioIndex, let transcoder {
+                guard let ost = avformat_new_stream(octx, nil),
+                      avcodec_parameters_from_context(ost.pointee.codecpar, transcoder.encoder) >= 0
+                else { throw Failure.output }
+                ost.pointee.time_base = transcoder.encoder.pointee.time_base
+                ost.pointee.disposition = AV_DISPOSITION_DEFAULT
+                if let ist = stream(index) { av_dict_copy(&ost.pointee.metadata, ist.pointee.metadata, 0) }
+                map[index] = ost.pointee.index
+                continue
+            }
             guard let ist = stream(index), let ost = avformat_new_stream(octx, nil) else { throw Failure.output }
             guard avcodec_parameters_copy(ost.pointee.codecpar, ist.pointee.codecpar) >= 0 else { throw Failure.output }
             // MP4 needs its own tags; "hvc1" makes HEVC playable by AVPlayer / Apple TV.
@@ -103,7 +136,23 @@ enum Remuxer {
 
         guard avio_open(&octx.pointee.pb, output.path, AVIO_FLAG_WRITE) >= 0 else { throw Failure.output }
         opened = true
-        guard avformat_write_header(octx, nil) >= 0 else { throw Failure.output }
+        // faststart: index (moov) at the front, which TVs need to start AirPlay playback.
+        var muxOptions: OpaquePointer?
+        av_dict_set(&muxOptions, "movflags", "+faststart", 0)
+        defer { av_dict_free(&muxOptions) }
+        guard avformat_write_header(octx, &muxOptions) >= 0 else { throw Failure.output }
+
+        func writeAudio(_ packets: [UnsafeMutablePointer<AVPacket>]) {
+            for p in packets {
+                var owned: UnsafeMutablePointer<AVPacket>? = p
+                defer { av_packet_free(&owned) }
+                guard let transcoder, let index = audioIndex, map[index] >= 0,
+                      let ost = octx.pointee.streams[Int(map[index])] else { continue }
+                av_packet_rescale_ts(p, transcoder.encoder.pointee.time_base, ost.pointee.time_base)
+                p.pointee.stream_index = map[index]
+                _ = av_interleaved_write_frame(octx, p)
+            }
+        }
 
         var packetStorage: UnsafeMutablePointer<AVPacket>? = av_packet_alloc()
         guard let packet = packetStorage else { throw Failure.output }
@@ -124,6 +173,10 @@ enum Remuxer {
                     progress(fraction)
                 }
             }
+            if let transcoder, si == audioIndex {
+                writeAudio(transcoder.feed(packet))
+                continue
+            }
             if let converter = converters[si] {
                 if let out = converter.convert(packet, from: ist.pointee.time_base, to: ost.pointee.time_base) {
                     var outPacket: UnsafeMutablePointer<AVPacket>? = out
@@ -138,6 +191,7 @@ enum Remuxer {
             packet.pointee.pos = -1
             if av_interleaved_write_frame(octx, packet) < 0 { continue }
         }
+        if let transcoder { writeAudio(transcoder.feed(nil)) }
         guard av_write_trailer(octx) >= 0 else { throw Failure.output }
         progress(1)
     }
@@ -222,5 +276,161 @@ private final class SubtitleConverter {
         var e: UnsafeMutablePointer<AVCodecContext>? = encoder
         avcodec_free_context(&d)
         avcodec_free_context(&e)
+    }
+}
+
+
+/// Decodes one audio stream and re-encodes it as 192 kb/s stereo AAC, which every AirPlay
+/// receiver plays (Apple TV, Mac, Samsung / LG TVs, projectors).
+private final class AudioTranscoder {
+    let encoder: UnsafeMutablePointer<AVCodecContext>
+    private let decoder: UnsafeMutablePointer<AVCodecContext>
+    private let inBase: AVRational
+    private let sampleRate: Int32
+    private var resampler: OpaquePointer?
+    private var fifo: OpaquePointer?
+    private var decoded: UnsafeMutablePointer<AVFrame>?
+    private var converted: UnsafeMutablePointer<AVFrame>?
+    private var chunk: UnsafeMutablePointer<AVFrame>?
+    /// Next output timestamp in samples (encoder time base); starts at the first decoded frame.
+    private var nextPts = Int64.min
+
+    init?(input: UnsafeMutablePointer<AVStream>, globalHeader: Bool) {
+        guard let params = input.pointee.codecpar,
+              let dec = avcodec_find_decoder(params.pointee.codec_id),
+              let enc = avcodec_find_encoder(AV_CODEC_ID_AAC)
+        else { return nil }
+        var dctx: UnsafeMutablePointer<AVCodecContext>? = avcodec_alloc_context3(dec)
+        var ectx: UnsafeMutablePointer<AVCodecContext>? = avcodec_alloc_context3(enc)
+        func fail() {
+            avcodec_free_context(&dctx)
+            avcodec_free_context(&ectx)
+        }
+        guard let d = dctx, let e = ectx, avcodec_parameters_to_context(d, params) >= 0 else {
+            fail()
+            return nil
+        }
+        d.pointee.pkt_timebase = input.pointee.time_base
+        guard avcodec_open2(d, dec, nil) >= 0 else {
+            fail()
+            return nil
+        }
+        let inRate = d.pointee.sample_rate > 0 ? d.pointee.sample_rate : params.pointee.sample_rate
+        let rate: Int32 = inRate == 44100 ? 44100 : 48000
+        av_channel_layout_default(&e.pointee.ch_layout, 2)
+        e.pointee.sample_rate = rate
+        e.pointee.sample_fmt = AV_SAMPLE_FMT_FLTP
+        e.pointee.bit_rate = 192_000
+        e.pointee.time_base = AVRational(num: 1, den: rate)
+        if globalHeader { e.pointee.flags |= Int32(AV_CODEC_FLAG_GLOBAL_HEADER) }
+        guard avcodec_open2(e, enc, nil) >= 0,
+              let swr = swr_alloc(),
+              let audioFifo = av_audio_fifo_alloc(AV_SAMPLE_FMT_FLTP, 2, 4096)
+        else {
+            fail()
+            return nil
+        }
+        decoder = d
+        encoder = e
+        inBase = input.pointee.time_base
+        sampleRate = rate
+        resampler = swr
+        fifo = audioFifo
+        decoded = av_frame_alloc()
+        converted = av_frame_alloc()
+        chunk = av_frame_alloc()
+    }
+
+    /// Feeds one packet (nil = end of stream) and returns the AAC packets it produced.
+    /// The caller writes and frees them; their timestamps are in `encoder.time_base`.
+    func feed(_ packet: UnsafeMutablePointer<AVPacket>?) -> [UnsafeMutablePointer<AVPacket>] {
+        var out: [UnsafeMutablePointer<AVPacket>] = []
+        guard let decoded else { return out }
+        _ = avcodec_send_packet(decoder, packet) // a broken packet is simply skipped
+        while avcodec_receive_frame(decoder, decoded) >= 0 {
+            resample(decoded)
+            av_frame_unref(decoded)
+            encodeChunks(flush: false, into: &out)
+        }
+        if packet == nil {
+            resample(nil) // what the resampler still holds
+            encodeChunks(flush: true, into: &out)
+            _ = avcodec_send_frame(encoder, nil)
+            drainEncoder(into: &out)
+        }
+        return out
+    }
+
+    private func samples(_ frame: UnsafeMutablePointer<AVFrame>) -> UnsafeMutablePointer<UnsafeMutableRawPointer?> {
+        UnsafeMutableRawPointer(frame.pointee.extended_data!).assumingMemoryBound(to: UnsafeMutableRawPointer?.self)
+    }
+
+    private func resample(_ frame: UnsafeMutablePointer<AVFrame>?) {
+        guard let converted, let resampler, let fifo else { return }
+        if let frame {
+            if nextPts == Int64.min {
+                let ts = frame.pointee.best_effort_timestamp != Int64.min ? frame.pointee.best_effort_timestamp : frame.pointee.pts
+                nextPts = ts != Int64.min ? av_rescale_q(ts, inBase, encoder.pointee.time_base) : 0
+            }
+            if frame.pointee.ch_layout.order == AV_CHANNEL_ORDER_UNSPEC {
+                let n = frame.pointee.ch_layout.nb_channels
+                av_channel_layout_uninit(&frame.pointee.ch_layout)
+                av_channel_layout_default(&frame.pointee.ch_layout, n > 0 ? n : 2)
+            }
+        } else if swr_is_initialized(resampler) == 0 {
+            return
+        }
+        av_frame_unref(converted)
+        av_channel_layout_default(&converted.pointee.ch_layout, 2)
+        converted.pointee.format = AV_SAMPLE_FMT_FLTP.rawValue
+        converted.pointee.sample_rate = sampleRate
+        guard swr_convert_frame(resampler, converted, frame) >= 0, converted.pointee.nb_samples > 0 else { return }
+        _ = av_audio_fifo_write(fifo, samples(converted), converted.pointee.nb_samples)
+    }
+
+    private func encodeChunks(flush: Bool, into out: inout [UnsafeMutablePointer<AVPacket>]) {
+        guard let chunk, let fifo else { return }
+        let size = encoder.pointee.frame_size > 0 ? encoder.pointee.frame_size : 1024
+        while true {
+            let available = av_audio_fifo_size(fifo)
+            if available <= 0 || (available < size && !flush) { break }
+            let n = min(size, available)
+            av_frame_unref(chunk)
+            chunk.pointee.nb_samples = n
+            av_channel_layout_default(&chunk.pointee.ch_layout, 2)
+            chunk.pointee.format = AV_SAMPLE_FMT_FLTP.rawValue
+            chunk.pointee.sample_rate = sampleRate
+            guard av_frame_get_buffer(chunk, 0) >= 0 else { break }
+            _ = av_audio_fifo_read(fifo, samples(chunk), n)
+            if nextPts == Int64.min { nextPts = 0 }
+            chunk.pointee.pts = nextPts
+            nextPts += Int64(n)
+            guard avcodec_send_frame(encoder, chunk) >= 0 else { break }
+            drainEncoder(into: &out)
+        }
+    }
+
+    private func drainEncoder(into out: inout [UnsafeMutablePointer<AVPacket>]) {
+        while let packet = av_packet_alloc() {
+            guard avcodec_receive_packet(encoder, packet) >= 0 else {
+                var unused: UnsafeMutablePointer<AVPacket>? = packet
+                av_packet_free(&unused)
+                return
+            }
+            out.append(packet)
+        }
+    }
+
+    func close() {
+        var d: UnsafeMutablePointer<AVCodecContext>? = decoder
+        var e: UnsafeMutablePointer<AVCodecContext>? = encoder
+        avcodec_free_context(&d)
+        avcodec_free_context(&e)
+        swr_free(&resampler)
+        if let fifo { av_audio_fifo_free(fifo) }
+        fifo = nil
+        av_frame_free(&decoded)
+        av_frame_free(&converted)
+        av_frame_free(&chunk)
     }
 }

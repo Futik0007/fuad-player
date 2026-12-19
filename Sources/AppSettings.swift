@@ -30,7 +30,7 @@ final class AppSettings: ObservableObject {
     @Published var continuousPlayback: Bool { didSet { save(continuousPlayback, "continuousPlayback") } }
     @Published var resumePlayback: Bool { didSet { save(resumePlayback, "resumePlayback") } }
     @Published var backgroundPlayback: Bool { didSet { save(backgroundPlayback, "backgroundPlayback") } }
-    @Published var autoPiP: Bool { didSet { save(autoPiP, "autoPiP") } }
+    @Published var autoPiP: Bool { didSet { save(autoPiP, "autoPiP.v2") } }
     @Published var landscapeLock: Bool { didSet { save(landscapeLock, "landscapeLock") } }
     @Published var defaultSpeed: Double { didSet { save(defaultSpeed, "defaultSpeed") } }
     @Published var skipIntros: SkipIntroMode { didSet { save(skipIntros.rawValue, "skipIntros") } }
@@ -67,7 +67,8 @@ final class AppSettings: ObservableObject {
         continuousPlayback = d.object(forKey: "continuousPlayback") as? Bool ?? true
         resumePlayback = d.object(forKey: "resumePlayback") as? Bool ?? true
         backgroundPlayback = d.object(forKey: "backgroundPlayback") as? Bool ?? true
-        autoPiP = d.object(forKey: "autoPiP") as? Bool ?? true
+        // 2.18: off by default (new key so the old "on" value is not carried over).
+        autoPiP = d.object(forKey: "autoPiP.v2") as? Bool ?? false
         landscapeLock = d.object(forKey: "landscapeLock") as? Bool ?? true
         defaultSpeed = d.object(forKey: "defaultSpeed") as? Double ?? 1.0
         skipIntros = SkipIntroMode(rawValue: d.string(forKey: "skipIntros") ?? "") ?? .on

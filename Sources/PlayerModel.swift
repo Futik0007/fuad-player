@@ -22,6 +22,10 @@ final class PlayerModel: ObservableObject {
     @Published private(set) var currentTime: Double = 0
     /// Always-current playback position used by the logic.
     private(set) var now: Double = 0
+    /// Set while the engine is being swapped (AirPlay ↔ FFmpeg): where to continue once the new
+    /// engine is ready. AVPlayer ignores `startPlayTime`, so the position is applied with a seek.
+    private var resumeAt: Double?
+    private var resumePlaying = true
     @Published private(set) var duration: Double = 0
     @Published private(set) var isPlaying = false
     @Published private(set) var isBuffering = true
@@ -154,6 +158,8 @@ final class PlayerModel: ObservableObject {
         o.autoSelectEmbedSubtitle = false
         o.isAccurateSeek = false
         o.hardwareDecode = true
+        // Picture in Picture only from the mini player button, unless the user turned it on for Home.
+        o.canStartPictureInPictureAutomaticallyFromInline = AppSettings.shared.autoPiP
         return o
     }
 
@@ -173,6 +179,7 @@ final class PlayerModel: ObservableObject {
             layer.player.usesExternalPlaybackWhileExternalScreenIsActive = true
             errorText = nil
             duration = layer.player.duration
+            resumeAfterEngineSwitch(layer)
             naturalSize = layer.player.naturalSize
             chapters = layer.player.chapters
             coordinator.playbackRate = Float(speed)
@@ -202,6 +209,7 @@ final class PlayerModel: ObservableObject {
                 self?.updateNowPlaying(full: true)
             }
         case .error:
+            resumeAt = nil
             errorText = "This file couldn't be played."
             isBuffering = false
         case .buffering:
@@ -250,7 +258,7 @@ final class PlayerModel: ObservableObject {
     private func tick() {
         guard let player else { return }
         let t = player.currentPlaybackTime
-        if t.isFinite, !isScrubbing { now = max(0, t) }
+        if t.isFinite, !isScrubbing, resumeAt == nil { now = max(0, t) }
         // Publishing re-renders the player UI, so only do it when something on screen shows it.
         if controlsVisible, !isScrubbing, abs(currentTime - now) >= 0.2 { currentTime = now }
         let d = player.duration
@@ -265,7 +273,7 @@ final class PlayerModel: ObservableObject {
         updateUpNext()
         checkSleepTimer()
         checkABRepeat()
-        if Date().timeIntervalSince(lastSaved) > 10 { saveProgress() }
+        if resumeAt == nil, Date().timeIntervalSince(lastSaved) > 10 { saveProgress() }
     }
 
     // MARK: - Transport
@@ -984,7 +992,7 @@ final class PlayerModel: ObservableObject {
     private func startAirPlayCopy() {
         guard remuxTask == nil else { return }
         let source = item.url
-        let target = Self.airPlayFolder.appendingPathComponent(item.id.replacingOccurrences(of: "/", with: "__") + ".airplay.mp4")
+        let target = Self.airPlayFolder.appendingPathComponent(item.id.replacingOccurrences(of: "/", with: "__") + ".airplay2.mp4")  // v2 (2.18): AAC audio + faststart
         // Reuse a finished copy of this file
         if let attrs = try? FileManager.default.attributesOfItem(atPath: target.path),
            (attrs[.size] as? Int64 ?? 0) > 1_000_000,
@@ -1088,6 +1096,13 @@ final class PlayerModel: ObservableObject {
 
     private func switchEngine(to type: MediaPlayerProtocol.Type) {
         saveProgress()
+        if resumeAt == nil {
+            let t = player?.currentPlaybackTime ?? now
+            let position = t.isFinite && t > 0 ? t : now
+            resumeAt = position > 1 ? position : nil
+            now = position
+            resumePlaying = coordinator.state.isPlaying || !isReady
+        }
         KSOptions.firstPlayerType = type
         options = Self.makeOptions(startTime: now, speed: speed)
         applyAudioFilters()
@@ -1097,6 +1112,20 @@ final class PlayerModel: ObservableObject {
         // with a different first player type. Recreating the SwiftUI view instead killed playback.
         coordinator.playerLayer?.set(url: currentURL, options: options)
         engineToken += 1
+    }
+
+    /// Continue from where the previous engine was (the new one starts at 0 otherwise).
+    private func resumeAfterEngineSwitch(_ layer: KSPlayerLayer) {
+        guard let target = resumeAt else { return }
+        resumeAt = nil
+        let position = duration > 1 ? min(target, duration - 0.5) : target
+        now = position
+        currentTime = position
+        let current = layer.player.currentPlaybackTime
+        if !current.isFinite || abs(current - position) > 1.5 {
+            layer.seek(time: position, autoPlay: resumePlaying) { _ in }
+        }
+        if !resumePlaying { layer.pause() }
     }
 
     // MARK: - Lock, sleep timer, loop, A-B repeat, screenshot
@@ -1204,7 +1233,7 @@ final class PlayerModel: ObservableObject {
     func saveProgress(markFinished: Bool = false) {
         guard let library, let player else { return }
         let d = player.duration
-        let p = markFinished ? d : player.currentPlaybackTime
+        let p = markFinished ? d : (resumeAt ?? player.currentPlaybackTime)
         guard d > 0, p.isFinite else { return }
         library.saveProgress(for: item, position: p, duration: d)
         lastSaved = Date()

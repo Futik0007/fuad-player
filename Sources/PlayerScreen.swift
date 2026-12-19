@@ -410,17 +410,29 @@ private struct PlayerControls: View {
                     .offset(x: (geo.safeAreaInsets.trailing - geo.safeAreaInsets.leading) / 2,
                             y: (geo.safeAreaInsets.bottom - geo.safeAreaInsets.top) / 2)
             }
-            .overlay(alignment: .bottomTrailing) {
-                if let panel = model.panel {
-                    Group {
-                        switch panel {
-                        case .quickMenu: QuickMenu(model: model)
-                        case .episodes: EpisodesPanel(model: model)
+            // Panels open on the right, just above the gear / AirPlay / episodes group (like Infuse).
+            .overlayPreferenceValue(ButtonGroupBoundsKey.self) { anchor in
+                GeometryReader { proxy in
+                    if let panel = model.panel {
+                        let group = anchor.map { proxy[$0] }
+                        let bottomGap = group.map { proxy.size.height - $0.minY + 10 } ?? 110
+                        let trailingGap = group.map { proxy.size.width - $0.maxX } ?? side
+                        let topLimit: CGFloat = (landscape ? 22 : 8) + 40 + 10
+                        let available = max(200, proxy.size.height - bottomGap - topLimit)
+                        let width = landscape
+                            ? min(380, max(300, proxy.size.width * 0.32))
+                            : min(360, proxy.size.width - 2 * side)
+                        Group {
+                            switch panel {
+                            case .quickMenu: QuickMenu(model: model, width: width, maxHeight: available)
+                            case .episodes: EpisodesPanel(model: model)
+                            }
                         }
+                        .padding(.trailing, trailingGap)
+                        .padding(.bottom, bottomGap)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .transition(.scale(scale: 0.92, anchor: .bottomTrailing).combined(with: .opacity))
                     }
-                    .padding(.trailing, side)
-                    .padding(.bottom, 84)
-                    .transition(.scale(scale: 0.92, anchor: .bottomTrailing).combined(with: .opacity))
                 }
             }
         }
@@ -500,6 +512,7 @@ private struct PlayerControls: View {
                         IconButton(icon: "list.and.film") { togglePanel(.episodes) }
                     }
                 }
+                .anchorPreference(key: ButtonGroupBoundsKey.self, value: .bounds) { $0 }
             }
             Scrubber(model: model)
         }
@@ -780,6 +793,14 @@ struct SubtitleOverlay: View {
 }
 
 // MARK: - Small building blocks
+
+/// Where the bottom button group sits, so panels can open right above it.
+private struct ButtonGroupBoundsKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
+    }
+}
 
 struct GlassGroup<Content: View>: View {
     @ViewBuilder let content: Content
