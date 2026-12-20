@@ -9,8 +9,9 @@ import Libavutil
 ///
 /// - Segments start at keyframes (from the file's index, e.g. MKV Cues) and are about 4 s long.
 /// - Video is copied (H.264 only: Apple devices don't take HEVC in MPEG-TS; those files keep the MP4 copy).
-/// - Audio: stereo AAC is copied, anything else (AC3, E-AC3, DTS …) becomes stereo AAC. Every segment's
-///   AAC frames sit on one 1024-sample grid, so segments join without gaps.
+/// - Audio: stereo AAC is copied. Dolby (AC3 / E-AC3) is copied too when the receiver takes it (TVs; not the Mac):
+///   no converting on the phone, and the TV gets the original 5.1. Anything else becomes stereo AAC; every
+///   segment's AAC frames sit on one 1024-sample grid, so segments join without gaps.
 /// - This FFmpeg build has no ADTS muxer, so the ADTS headers MPEG-TS needs are written here.
 final class HLSSession: @unchecked Sendable {
     enum Failure: LocalizedError {
@@ -41,6 +42,8 @@ final class HLSSession: @unchecked Sendable {
     let videoStream: Int32
     let audioStream: Int32?
     let copyAudio: Bool
+    /// Dolby audio copied as it is (no ADTS, no converting).
+    let passAudio: Bool
     let subtitles: [Subtitle]
     private let codecs: String
     private let bandwidth: Int
@@ -74,12 +77,12 @@ final class HLSSession: @unchecked Sendable {
     private static let preparedLock = NSLock()
     nonisolated(unsafe) private static var prepared: [String: HLSSession] = [:]
 
-    static func prepared(source: URL, preferredAudio: Int32?) throws -> HLSSession {
-        let key = source.path + "|\(preferredAudio ?? -1)"
+    static func prepared(source: URL, preferredAudio: Int32?, dolby: Bool = false) throws -> HLSSession {
+        let key = source.path + "|\(preferredAudio ?? -1)|\(dolby)"
         preparedLock.lock()
         if let session = prepared[key] { preparedLock.unlock(); return session }
         preparedLock.unlock()
-        let session = try make(source: source, preferredAudio: preferredAudio)
+        let session = try make(source: source, preferredAudio: preferredAudio, dolby: dolby)
         preparedLock.lock()
         if prepared.count >= 2 { prepared.removeAll() }
         prepared[key] = session
@@ -96,8 +99,9 @@ final class HLSSession: @unchecked Sendable {
     }
 
     private init(source: URL, duration: Double, segments: [Segment], videoStream: Int32, audioStream: Int32?,
-                 copyAudio: Bool, subtitles: [Subtitle], codecs: String, bandwidth: Int, resolution: String?)
+                 copyAudio: Bool, passAudio: Bool, subtitles: [Subtitle], codecs: String, bandwidth: Int, resolution: String?)
     {
+        self.passAudio = passAudio
         self.source = source
         self.duration = duration
         self.segments = segments
@@ -112,7 +116,7 @@ final class HLSSession: @unchecked Sendable {
 
     // MARK: - Reading the file once
 
-    static func make(source: URL, preferredAudio: Int32?) throws -> HLSSession {
+    static func make(source: URL, preferredAudio: Int32?, dolby: Bool = false) throws -> HLSSession {
         var context: UnsafeMutablePointer<AVFormatContext>?
         guard avformat_open_input(&context, source.path, nil, nil) == 0, let ictx = context else { throw Failure.open }
         defer { avformat_close_input(&context) }
@@ -136,6 +140,8 @@ final class HLSSession: @unchecked Sendable {
             ai = audios.first { ((stream($0)?.pointee.disposition ?? 0) & AV_DISPOSITION_DEFAULT) != 0 } ?? audios.first
         }
         let copyAudio = ai.map { codec($0) == AV_CODEC_ID_AAC && (params($0)?.pointee.ch_layout.nb_channels ?? 0) <= 2 } ?? false
+        let audioCodec = ai.map(codec) ?? AV_CODEC_ID_NONE
+        let passAudio = dolby && !copyAudio && (audioCodec == AV_CODEC_ID_AC3 || audioCodec == AV_CODEC_ID_EAC3)
 
         let textCodecs: [AVCodecID] = [AV_CODEC_ID_SUBRIP, AV_CODEC_ID_SRT, AV_CODEC_ID_ASS, AV_CODEC_ID_SSA,
                                        AV_CODEC_ID_TEXT, AV_CODEC_ID_WEBVTT, AV_CODEC_ID_MOV_TEXT]
@@ -197,13 +203,15 @@ final class HLSSession: @unchecked Sendable {
         if let extra = vpar.pointee.extradata, vpar.pointee.extradata_size >= 4, extra[0] == 1 {
             codecs = String(format: "avc1.%02X%02X%02X", extra[1], extra[2], extra[3])
         }
-        if ai != nil { codecs += ",mp4a.40.2" }
+        if ai != nil {
+            codecs += passAudio ? (audioCodec == AV_CODEC_ID_EAC3 ? ",ec-3" : ",ac-3") : ",mp4a.40.2"
+        }
         let size = (try? FileManager.default.attributesOfItem(atPath: source.path)[.size] as? Int64) ?? 0
         let bandwidth = max(1_000_000, Int(Double(size * 8) / duration * 1.3))
         let resolution = vpar.pointee.width > 0 ? "\(vpar.pointee.width)x\(vpar.pointee.height)" : nil
 
         return HLSSession(source: source, duration: duration, segments: segments, videoStream: Int32(vi),
-                          audioStream: ai.map(Int32.init), copyAudio: copyAudio, subtitles: subtitles,
+                          audioStream: ai.map(Int32.init), copyAudio: copyAudio, passAudio: passAudio, subtitles: subtitles,
                           codecs: codecs, bandwidth: bandwidth, resolution: resolution)
     }
 
@@ -375,11 +383,11 @@ final class HLSSession: @unchecked Sendable {
         var feedFrom = 0.0
         if let ai, let ainput = ictx.pointee.streams[ai] {
             ainTB = ainput.pointee.time_base
-            if copyAudio {
+            if copyAudio || passAudio {
                 guard let s = avformat_new_stream(octx, nil), avcodec_parameters_copy(s.pointee.codecpar, ainput.pointee.codecpar) >= 0 else {
                     throw Failure.segment
                 }
-                adts = ADTSHeader(audioSpecificConfig: ainput.pointee.codecpar)
+                if copyAudio { adts = ADTSHeader(audioSpecificConfig: ainput.pointee.codecpar) }
                 aost = s
             } else {
                 let rate = 48000.0 // AudioTranscoder picks 48 kHz (44.1 kHz only for 44.1 kHz sources)
@@ -427,7 +435,12 @@ final class HLSSession: @unchecked Sendable {
             _ = av_interleaved_write_frame(octx, packet)
         }
         func writeAudio(_ packet: UnsafeMutablePointer<AVPacket>, from tb: AVRational) {
-            guard let aost, let adts, let framed = adts.wrap(packet) else { return }
+            guard let aost else { return }
+            if passAudio {
+                write(packet, from: tb, to: aost)
+                return
+            }
+            guard let adts, let framed = adts.wrap(packet) else { return }
             var owned: UnsafeMutablePointer<AVPacket>? = framed
             defer { av_packet_free(&owned) }
             write(framed, from: tb, to: aost)

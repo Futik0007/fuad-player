@@ -1175,7 +1175,7 @@ final class PlayerModel: ObservableObject {
         if airPlayActive {
             let mode: String
             if usingHLS {
-                mode = "HLS stream"
+                mode = "HLS stream" + (hlsSession.map { $0.passAudio ? " · Dolby sound" : $0.copyAudio ? " · AAC sound" : " · AAC (converted)" } ?? "")
                 if let hlsSession { rows.append(("TV asked", hlsSession.requestSummary)) }
             } else if playbackURL?.scheme == "http" {
                 mode = canAirPlayVideo ? "file over Wi-Fi" : (Self.plainAirPlayItems.contains(item.id) ? "MP4 copy (no subtitles)" : "MP4 copy")
@@ -1354,8 +1354,10 @@ final class PlayerModel: ObservableObject {
         let id = item.id
         let audio = currentAudioTrack.map { Int32($0.trackID) }
         let subtitleOn = coordinator.subtitleModel.selectedSubtitleInfo != nil
+        // Dolby goes to TVs as it is (no converting on the phone); the Mac's AirPlay receiver plays no AC3.
+        let dolby = settings.airPlayDolby && !airPlayDeviceName.localizedCaseInsensitiveContains("mac") && remoteMac == nil
         Task.detached(priority: .userInitiated) { [weak self] in
-            let session = try? HLSSession.prepared(source: source, preferredAudio: audio)
+            let session = try? HLSSession.prepared(source: source, preferredAudio: audio, dolby: dolby)
             // Start at once: subtitles are usually ready (prepared while playing / at launch); if not,
             // they are read now while the TV loads the first pieces.
             if subtitleOn, session?.subtitles.isEmpty == false { SubtitleCache.shared.prepare(source, qos: .userInitiated) }

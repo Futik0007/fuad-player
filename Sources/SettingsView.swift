@@ -180,6 +180,11 @@ private struct AudioSettings: View {
             } footer: {
                 Text("Volume Boost amplifies quiet files. Night Mode softens loud scenes so dialogue stays clear. Both can also be changed during playback from the gear menu.")
             }
+            Section {
+                Toggle("Dolby to TVs over AirPlay", isOn: $s.airPlayDolby)
+            } footer: {
+                Text("On: Dolby (AC3) sound goes to the TV as it is — original 5.1 and less work for the phone's battery. Macs always get stereo AAC. If a TV plays without sound, turn this off and start AirPlay again.")
+            }
         }
         .navigationTitle("Audio")
     }
