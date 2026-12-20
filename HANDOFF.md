@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.35** (commit `c2941e7`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.36** (commit `a9c66e3`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -147,6 +147,16 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - **2.35:** MacRemote Bonjour araması AirPlay bitince ve alıcı Mac değilse 20 sn sonra duruyor (`stopBrowsing`; önceden hiç durmuyordu). Arka planda ticker 1 Hz.
 - Karşılaştırma için kullanıcıdan 2.35 ile temiz bir günün pil ekranı istendi.
 - Sıradaki pil fikirleri: Samsung'a AC3'ü dönüştürmeden kopyalamak (ses dönüştürme CPU'su), MP4/MOV'u yerelde AVPlayer ile oynatmak.
+
+## 6o. 2.36 (20 Aralık 11:15) — Slovo Fuad Player'ın içinde
+- Ücretsiz Apple ID'de 3 uygulama sınırı doldu (AltStore + Fuad Player + Slovo). Kullanıcı isteğiyle **Slovo (Lingo) Fuad Player'a gömüldü**: tek uygulama, ayrı "Slovo" sekmesi (tag 4) + Slovo widget'ı Fuad Player'ın uzantısı.
+- Slovo kodu **github.com/Futik0007/lingo** reposunda kalıyor; build.yml onu `slovo/` olarak checkout ediyor (`.gitignore`'da). Slovo değişince: önce lingo'ya push (orası Swift 6 ile bağımsız Slovo'yu da derler), sonra `gh workflow run build.yml -R Futik0007/fuad-player` ile Fuad Player'ı yeniden derle.
+- project.yml: iOS hedefi **26.0** (Slovo gerektiriyor), FuadPlayer hedefine `slovo/App` (SlovoApp.swift, Updater.swift, Assets hariç) + `slovo/Shared`, `SLOVO_EMBEDDED` koşulu, App Group `group.com.fuad.slovo` (Config/FuadPlayer.entitlements), `slovo://` URL şeması, ana ekran kısayolu "Slovo". Yeni hedef **SlovoWidget** (app-extension, Swift 6, bundle `com.futik0007.fuadplayer.slovowidget`, Config/SlovoWidget.entitlements). Sürüm artırırken iki MARKETING_VERSION da değişmeli.
+- CI: IPA, entitlements gömülü **ad-hoc imza** (`codesign -s -`) ile paketleniyor; AltStore App Group'u buradan okuyor. AltStore grubu yeniden adlandırırsa Slovo `ALTAppGroups`'tan gerçek adı okuyor (lingo `Shared/Core/Store.swift`).
+- Kod: `Sources/SlovoHost.swift` (model tembel oluşturuluyor, sekme yönlendirme, `MainSceneDelegate` kısayol), `AppDelegate.didFinishLaunching` → `SlovoHost.launched()`, `FuadPlayerApp` onOpenURL `slovo://` + scenePhase → `SlovoLifecycle`. `Library.current` statik referans.
+- Ses: video açıkken (`Library.current?.nowPlaying != nil`) Slovo sesi oturumu değiştirmiyor (`Speaker.keepsHostSession`) ve arka planda süreci kapatmıyor (Slovo'nun "boştayken exit(0)" hilesi sadece video yokken).
+- Slovo verisi: yeni kurulumda boş başlar; kullanıcı eski Slovo'dan aldığı yedeği Slovo sekmesi → Ayarlar → Yedek → "Yedekten geri yükle" ile yükleyecek. Otomatik yedek `Documents/Slovo-yedek.json` (Fuad Player'ın Belgeler klasörü).
+- Derleme ilk denemede başarılı (build 47). Telefonda test bekleniyor: widget, hoparlör düğmesi, kısayol, yedekten geri yükleme.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
