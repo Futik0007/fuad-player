@@ -79,6 +79,11 @@ final class PlayerModel: ObservableObject {
     @Published private(set) var skipSegment: SkipSegment?
     @Published private(set) var upNextCountdown: Int?
     private var skippedSegments = Set<String>()
+    /// Intro / recap / credits times from TheIntroDB / IntroDB (when the file's chapters don't name them).
+    private var onlineMarkers: [SkipMarker] = []
+    private var markerSource = "—"
+    private var markerTask: Task<Void, Never>?
+    private var markersItemID: String?
     private var autoSkipDeadline: Date?
     private var upNextCancelled = false
 
@@ -136,11 +141,17 @@ final class PlayerModel: ObservableObject {
     enum Panel { case quickMenu, episodes }
 
     struct SkipSegment: Equatable {
-        enum Kind { case intro, credits }
+        enum Kind { case intro, recap, credits }
         let kind: Kind
         let start: Double
         let end: Double
-        var title: String { kind == .intro ? "Skip Intro" : "Skip Credits" }
+        var title: String {
+            switch kind {
+            case .intro: "Skip Intro"
+            case .recap: "Skip Recap"
+            case .credits: "Skip Credits"
+            }
+        }
         var key: String { "\(kind)-\(Int(start))" }
     }
 
@@ -280,6 +291,7 @@ final class PlayerModel: ObservableObject {
             resumeAfterEngineSwitch(layer)
             naturalSize = layer.player.naturalSize
             chapters = layer.player.chapters
+            loadOnlineMarkers()
             coordinator.playbackRate = Float(speed)
             applyContentMode()
             applyAudioFilters()
@@ -956,11 +968,21 @@ final class PlayerModel: ObservableObject {
                 segment = SkipSegment(kind: .credits, start: chapter.start, end: chapter.end)
             }
         }
+        if segment == nil {
+            for m in onlineMarkers where now >= m.start && now < m.end - 1 {
+                switch m.kind {
+                case .intro where settings.skipIntros != .off: segment = SkipSegment(kind: .intro, start: m.start, end: m.end)
+                case .recap where settings.skipIntros != .off: segment = SkipSegment(kind: .recap, start: m.start, end: m.end)
+                case .credits where settings.skipCredits != .off: segment = SkipSegment(kind: .credits, start: m.start, end: m.end)
+                default: break
+                }
+            }
+        }
         if let segment, skippedSegments.contains(segment.key) { return clearSegment() }
         if segment != skipSegment {
             skipSegment = segment
             if let segment {
-                let mode = segment.kind == .intro ? settings.skipIntros : settings.skipCredits
+                let mode = segment.kind == .credits ? settings.skipCredits : settings.skipIntros
                 switch mode {
                 case .autoInstant: autoSkipDeadline = Date()
                 case .autoDelay: autoSkipDeadline = Date().addingTimeInterval(5)
@@ -971,6 +993,41 @@ final class PlayerModel: ObservableObject {
         if let deadline = autoSkipDeadline, Date() >= deadline, skipSegment != nil {
             performSkip()
         }
+    }
+
+    /// Asked once per episode when it is ready (duration known); two small requests, then saved for 30 days.
+    private func loadOnlineMarkers() {
+        // Engine switches (AirPlay) report "ready" again for the same file.
+        guard markersItemID != item.id else { return }
+        markerTask?.cancel()
+        onlineMarkers = []
+        markerSource = "—"
+        guard settings.skipIntros != .off || settings.skipCredits != .off, duration > 120 else { return }
+        let item = self.item
+        let media = item.media
+        let ids = MetadataStore.shared.metadata(for: item)?.skipIDs ?? SkipMarkers.IDs()
+        let queries = media.episode != nil ? MetadataStore.showQueries(for: item) : []
+        let d = duration
+        markersItemID = item.id
+        markerSource = "looking…"
+        markerTask = Task.detached(priority: .utility) { [weak self] in
+            let result = await SkipMarkers.markers(key: item.id, ids: ids, season: media.season, episode: media.episode, duration: d) {
+                queries.isEmpty ? nil : await MetadataStore.externalIDs(queries: queries)
+            }
+            await MainActor.run {
+                guard let self, self.item.id == item.id, !Task.isCancelled else { return }
+                self.onlineMarkers = result.markers
+                self.markerSource = result.source
+            }
+        }
+    }
+
+    var autoSkip: Bool { settings.autoSkip }
+
+    func toggleAutoSkip() {
+        settings.autoSkip.toggle()
+        objectWillChange.send()
+        showToast(settings.autoSkip ? "Auto skip intro & credits: On" : "Auto skip: Off (button only)")
     }
 
     private func clearSegment() {
@@ -1174,6 +1231,7 @@ final class PlayerModel: ObservableObject {
             rows.append(("Dropped", "\(info.droppedVideoFrameCount) frames"))
         }
         rows.append(("Speed", String(format: "%gx", Double(coordinator.playbackRate))))
+        rows.append(("Skip markers", chapters.isEmpty ? markerSource : markerSource + " · chapters first"))
         let bundle = Bundle.main
         let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"

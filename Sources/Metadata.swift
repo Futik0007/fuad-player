@@ -26,6 +26,12 @@ struct MediaMetadata: Codable, Equatable {
     var logoURL: URL?
     var contentRating: String?
     var cast: [CastMember]?
+    // The show's / movie's ids (for Skip Intro / Credits, see SkipMarkers).
+    var tvdbID: Int?
+    var tmdbID: Int?
+    var imdbID: String?
+
+    var skipIDs: SkipMarkers.IDs { SkipMarkers.IDs(tvdb: tvdbID, tmdb: tmdbID, imdb: imdbID) }
 }
 
 struct CastMember: Codable, Equatable, Hashable {
@@ -231,6 +237,8 @@ final class MetadataStore: ObservableObject {
         var genres: [String]
         var rating: Double?
         var episodes: [Int: [Int: Episode]] // season → number → episode
+        var tvdb: Int?
+        var imdb: String?
 
         struct Episode {
             var name: String?
@@ -245,7 +253,8 @@ final class MetadataStore: ObservableObject {
             return MediaMetadata(
                 title: name, episodeTitle: ep?.name, overview: ep?.summary ?? summary, showOverview: summary,
                 posterURL: poster, backdropURL: backdrop ?? ep?.image, stillURL: ep?.image, year: year,
-                genres: genres, rating: rating, runtime: ep?.runtime, airDate: ep?.airDate, source: "TVmaze")
+                genres: genres, rating: rating, runtime: ep?.runtime, airDate: ep?.airDate, source: "TVmaze",
+                tvdbID: tvdb, imdbID: imdb)
         }
     }
 
@@ -277,7 +286,9 @@ final class MetadataStore: ObservableObject {
             year: (json["premiered"] as? String).flatMap { Int($0.prefix(4)) },
             genres: json["genres"] as? [String] ?? [],
             rating: (json["rating"] as? [String: Any])?["average"] as? Double,
-            episodes: [:])
+            episodes: [:],
+            tvdb: (json["externals"] as? [String: Any])?["thetvdb"] as? Int,
+            imdb: (json["externals"] as? [String: Any])?["imdb"] as? String)
         let episodes = ((json["_embedded"] as? [String: Any])?["episodes"] as? [[String: Any]]) ?? []
         for e in episodes {
             guard let season = e["season"] as? Int, let number = e["number"] as? Int else { continue }
@@ -366,7 +377,7 @@ final class MetadataStore: ObservableObject {
             lastProblem = results.isEmpty ? "TMDB: nothing for \"\(query)\"" : "TMDB: no close match for \"\(query)\""
             return nil
         }
-        guard let json = await tmdbGet("tv/\(id)", ["append_to_response": "content_ratings,images,credits",
+        guard let json = await tmdbGet("tv/\(id)", ["append_to_response": "content_ratings,images,credits,external_ids",
                                                      "include_image_language": "en,null"], key: key) as? [String: Any]
         else { return nil }
         let ratings = (json["content_ratings"] as? [String: Any])?["results"] as? [[String: Any]] ?? []
@@ -384,7 +395,9 @@ final class MetadataStore: ObservableObject {
             runtime: (json["episode_run_time"] as? [Int])?.first,
             airDate: nil, source: "TMDB",
             logoURL: logo(json["images"]), contentRating: rating.flatMap { $0.isEmpty ? nil : $0 },
-            cast: cast(json["credits"]))
+            cast: cast(json["credits"]),
+            tvdbID: (json["external_ids"] as? [String: Any])?["tvdb_id"] as? Int, tmdbID: id,
+            imdbID: ((json["external_ids"] as? [String: Any])?["imdb_id"] as? String).flatMap { $0.isEmpty ? nil : $0 })
         return TMDBShow(id: id, base: base)
     }
 
@@ -411,7 +424,8 @@ final class MetadataStore: ObservableObject {
             year: (json["release_date"] as? String).flatMap { Int($0.prefix(4)) },
             genres: (json["genres"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String },
             rating: json["vote_average"] as? Double, runtime: json["runtime"] as? Int, airDate: json["release_date"] as? String,
-            source: "TMDB", logoURL: logo(json["images"]), contentRating: certification, cast: cast(json["credits"]))
+            source: "TMDB", logoURL: logo(json["images"]), contentRating: certification, cast: cast(json["credits"]),
+            tmdbID: id, imdbID: (json["imdb_id"] as? String).flatMap { $0.isEmpty ? nil : $0 })
     }
 
     nonisolated private static func tmdbGet(_ path: String, _ params: [String: String], key: String) async -> Any? {
@@ -512,6 +526,21 @@ final class MetadataStore: ObservableObject {
     }
 
     /// "Game of Thrones" vs "game.of thrones" / "Dune: Part Two" vs "Dune Part Two".
+    /// A show's TVDB / IMDb ids from TVmaze (one small request), for show info saved before ids were kept.
+    nonisolated static func externalIDs(queries: [String]) async -> SkipMarkers.IDs? {
+        for query in queries.prefix(3) {
+            guard let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                  let url = URL(string: "https://api.tvmaze.com/singlesearch/shows?q=\(q)"),
+                  let json = await getJSON(url) as? [String: Any],
+                  let name = json["name"] as? String, similar(name, query),
+                  let ext = json["externals"] as? [String: Any]
+            else { continue }
+            let ids = SkipMarkers.IDs(tvdb: ext["thetvdb"] as? Int, tmdb: nil, imdb: ext["imdb"] as? String)
+            if !ids.isEmpty { return ids }
+        }
+        return nil
+    }
+
     nonisolated static func similar(_ a: String, _ b: String) -> Bool {
         func words(_ s: String) -> [String] {
             s.lowercased().folding(options: .diacriticInsensitive, locale: nil)

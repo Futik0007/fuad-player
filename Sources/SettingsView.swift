@@ -100,7 +100,7 @@ private struct PlaybackSettings: View {
                 }
                 Toggle("Live Previews", isOn: $s.livePreviews)
             } footer: {
-                Text("Skip Intro / Credits appear for files whose chapters are named Intro, Opening, Credits, Ending… Live Previews show a picture while you scrub.")
+                Text("Skip Intro / Recap / Credits use the file's chapters (Intro, Credits…) or, like Infuse, the free community databases TheIntroDB and IntroDB (found by the show info, asked once per episode). Auto (Delay) skips after 5 seconds; the ⏭ button at the top of the player turns auto-skip on or off for both. Live Previews show a picture while you scrub.")
             }
         }
         .navigationTitle("Playback")

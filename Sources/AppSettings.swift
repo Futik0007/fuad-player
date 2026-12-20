@@ -20,6 +20,7 @@ final class AppSettings: ObservableObject {
     enum SkipIntroMode: String, CaseIterable, Identifiable {
         case on = "On", autoDelay = "Auto (Delay)", autoInstant = "Auto (Instant)", off = "Off"
         var id: String { rawValue }
+        var isAuto: Bool { self == .autoDelay || self == .autoInstant }
     }
 
     @Published var subtitleMode: SubtitleMode { didSet { save(subtitleMode.rawValue, "subtitleMode") } }
@@ -43,8 +44,16 @@ final class AppSettings: ObservableObject {
     var usesAirPlayLately: Bool { lastAirPlay.map { Date().timeIntervalSince($0) < 30 * 86400 } ?? false }
     @Published var landscapeLock: Bool { didSet { save(landscapeLock, "landscapeLock") } }
     @Published var defaultSpeed: Double { didSet { save(defaultSpeed, "defaultSpeed") } }
-    @Published var skipIntros: SkipIntroMode { didSet { save(skipIntros.rawValue, "skipIntros") } }
-    @Published var skipCredits: SkipIntroMode { didSet { save(skipCredits.rawValue, "skipCredits") } }
+    @Published var skipIntros: SkipIntroMode { didSet { save(skipIntros.rawValue, "skipIntros.v2") } }
+    @Published var skipCredits: SkipIntroMode { didSet { save(skipCredits.rawValue, "skipCredits.v2") } }
+    /// The player's auto-skip button: intros (and recaps) and credits together.
+    var autoSkip: Bool {
+        get { skipIntros.isAuto && skipCredits.isAuto }
+        set {
+            skipIntros = newValue ? .autoDelay : .on
+            skipCredits = newValue ? .autoDelay : .on
+        }
+    }
     @Published var livePreviews: Bool { didSet { save(livePreviews, "livePreviews") } }
     @Published var defaultZoom: ZoomMode { didSet { save(defaultZoom.rawValue, "defaultZoom") } }
     @Published var defaultVolumeBoost: Int { didSet { save(defaultVolumeBoost, "defaultVolumeBoost") } }
@@ -94,8 +103,9 @@ final class AppSettings: ObservableObject {
         airPlayDolby = d.object(forKey: "airPlayDolby") as? Bool ?? true
         landscapeLock = d.object(forKey: "landscapeLock") as? Bool ?? true
         defaultSpeed = d.object(forKey: "defaultSpeed") as? Double ?? 1.0
-        skipIntros = SkipIntroMode(rawValue: d.string(forKey: "skipIntros") ?? "") ?? .on
-        skipCredits = SkipIntroMode(rawValue: d.string(forKey: "skipCredits") ?? "") ?? .on
+        // Default (like asked): skip automatically after a short countdown, the button can be tapped earlier.
+        skipIntros = SkipIntroMode(rawValue: d.string(forKey: "skipIntros.v2") ?? "") ?? .autoDelay
+        skipCredits = SkipIntroMode(rawValue: d.string(forKey: "skipCredits.v2") ?? "") ?? .autoDelay
         livePreviews = d.object(forKey: "livePreviews") as? Bool ?? true
         defaultZoom = ZoomMode(rawValue: d.string(forKey: "defaultZoom") ?? "") ?? .fit
         defaultVolumeBoost = d.object(forKey: "defaultVolumeBoost") as? Int ?? 0

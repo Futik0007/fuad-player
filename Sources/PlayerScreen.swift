@@ -500,6 +500,8 @@ private struct PlayerControls: View {
             GlassGroup {
                 IconButton(icon: model.zoomMode.icon) { model.cycleZoom() }
                 IconButton(icon: "pip.enter") { model.togglePiP() }
+                // Auto skip intro + credits (filled = on).
+                IconButton(icon: model.autoSkip ? "forward.end.circle.fill" : "forward.end.circle") { model.toggleAutoSkip() }
                 IconButton(icon: "lock.open") {
                     withAnimation(.easeOut(duration: 0.2)) { model.isLocked = true }
                     model.showToast("Screen locked")
