@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.37** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.38** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -163,6 +163,14 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - **2.37:** HLS'te AC3/E-AC3 ses artık TV'ye olduğu gibi kopyalanıyor (CODECS `ac-3`/`ec-3`, ADTS yok, dönüştürme yok) → telefonda ses çözme+AAC kodlama yok, TV 5.1 alıyor. Mac'e (cihaz adında "mac" ya da MacRemote eşleşmesi) her zaman AAC. Ayar: Settings → Audio → "Dolby to TVs over AirPlay" (varsayılan açık; TV'de ses yoksa kapat). Playback Stats AirPlay satırında "Dolby sound / AAC sound / AAC (converted)".
 - Not: Samsung'da cihaz adı `AVAudioSession` portName'den "AirPlay" olarak geliyor (gerçek ad değil); Mac ayrımı bu yüzden sınırlı.
 - Sıradaki pil fikri: her segmentte dosyayı yeniden açıp `find_stream_info` yapmak yerine okuyucuyu segmentler arasında saklamak.
+
+## 6q. 2.38 (20 Aralık) — pil: Infuse farkı taraması
+- İleri sarma: bizde `isAccurateSeek = false` (en yakın anahtar kareye atlar → anında), Infuse tam kareye gider (anahtar kareden çözer → bekletir). Pil farkı değil, sadece hassasiyet.
+- Okuma zaten kesik kesik: KSPlayer 30 sn dolunca durur, 15 sn'ye inince devam eder.
+- **KSPlayer yaması 5:** `KSPlayerLayer` zamanlayıcısı kilit ekranı süresini saniyede 10 kez yazıyordu (her yazım sistemin medya servisini uyandırıyor). Kaldırıldı; PlayerModel süre+hızı oynat/duraklat'ta ve `tick()` içinde sıçrama (>1,5 sn, sarma/hız değişimi) olunca yazıyor, iOS gerisini kendisi sayıyor.
+- `Library.progress` artık @Published değil (willSet + `quietProgress`): oynatma sırasındaki 10 sn'lik kayıtlar (`saveProgress(quiet: true)`) arkadaki kütüphaneyi yeniden çizmiyor; kapanışta normal kayıt yayınlıyor.
+- AirPlay ön hazırlığı (altyazı önbelleği + HLS oturumu) `.background` QoS'ta (verimlilik çekirdekleri) ve yalnızca son 30 günde AirPlay kullanıldıysa (`AppSettings.lastAirPlay`, startAirPlay'de yazılıyor).
+- 2.37 hatası düzeltildi: ön hazırlık `dolby: false` anahtarıyla yapılıyordu, TV'ye başlarken `dolby: true` arandığı için hazır oturum kullanılmıyordu. Artık ön hazırlık `settings.airPlayDolby` ile.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
