@@ -128,6 +128,8 @@ final class PlayerModel: ObservableObject {
     private var lifecycleObservers: [NSObjectProtocol] = []
     private var hideWork: DispatchWorkItem?
     private var lastSaved = Date.distantPast
+    private var nowPlayingTime: Double = 0
+    private var nowPlayingDate = Date()
     private var externalSubtitleURLs: [URL]
     var onClose: (() -> Void)?
 
@@ -386,7 +388,10 @@ final class PlayerModel: ObservableObject {
         updateUpNext()
         checkSleepTimer()
         checkABRepeat()
-        if resumeAt == nil, Date().timeIntervalSince(lastSaved) > 10 { saveProgress() }
+        if resumeAt == nil, Date().timeIntervalSince(lastSaved) > 10 { saveProgress(quiet: true) }
+        // Lock screen: iOS counts the time on by itself; rewrite it only after a jump (seek) or speed change.
+        let expected = nowPlayingTime + (isPlaying ? speed * Date().timeIntervalSince(nowPlayingDate) : 0)
+        if abs(now - expected) > 1.5 { updateNowPlaying(full: false) }
     }
 
     // MARK: - Transport
@@ -1108,6 +1113,8 @@ final class PlayerModel: ObservableObject {
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = now
         info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? speed : 0
         center.nowPlayingInfo = info
+        nowPlayingTime = now
+        nowPlayingDate = Date()
     }
 
     /// Built outside the main actor: iOS calls the artwork handler on a background thread.
@@ -1333,6 +1340,7 @@ final class PlayerModel: ObservableObject {
     /// everything else as an HLS stream made on demand (like Infuse). The MP4 copy is the fallback.
     private func startAirPlay() {
         let source = item.url
+        settings.lastAirPlay = Date()
         if canAirPlayVideo {
             Task { @MainActor [weak self] in
                 let served = await AirPlayServer.shared.url(for: source)
@@ -1477,10 +1485,13 @@ final class PlayerModel: ObservableObject {
         guard !canAirPlayVideo, !Self.hlsUnsupportedItems.contains(item.id) else { return }
         let source = item.url
         let audio = currentAudioTrack.map { Int32($0.trackID) }
+        guard settings.usesAirPlayLately else { return }
+        let dolby = settings.airPlayDolby
+        // Efficiency cores, slowly: nobody waits for this (it only makes a later AirPlay start at once).
         let work = DispatchWorkItem {
-            DispatchQueue.global(qos: .utility).async {
-                SubtitleCache.shared.prepare(source)
-                _ = try? HLSSession.prepared(source: source, preferredAudio: audio)
+            DispatchQueue.global(qos: .background).async {
+                SubtitleCache.shared.prepare(source, qos: .background)
+                _ = try? HLSSession.prepared(source: source, preferredAudio: audio, dolby: dolby)
             }
         }
         prepareWork = work
@@ -1786,12 +1797,12 @@ final class PlayerModel: ObservableObject {
 
     // MARK: - Progress
 
-    func saveProgress(markFinished: Bool = false) {
+    func saveProgress(markFinished: Bool = false, quiet: Bool = false) {
         guard let library, let player else { return }
         let d = player.duration
         let p = markFinished ? d : (resumeAt ?? player.currentPlaybackTime)
         guard d > 0, p.isFinite else { return }
-        library.saveProgress(for: item, position: p, duration: d)
+        library.saveProgress(for: item, position: p, duration: d, quiet: quiet)
         lastSaved = Date()
     }
 

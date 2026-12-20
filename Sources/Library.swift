@@ -69,7 +69,11 @@ final class Library: ObservableObject {
 
     @Published private(set) var items: [VideoItem] = []
     @Published private(set) var folders: [String] = []
-    @Published private(set) var progress: [String: WatchProgress] = [:]
+    /// Not @Published: the 10-second saves during playback would redraw the whole library behind the player.
+    private(set) var progress: [String: WatchProgress] = [:] {
+        willSet { if !quietProgress { objectWillChange.send() } }
+    }
+    private var quietProgress = false
     @Published private(set) var favorites: Set<String> = []
     @Published private(set) var mediaInfo: [String: MediaInfo] = [:]
     @Published var nowPlaying: VideoItem?
@@ -168,10 +172,12 @@ final class Library: ObservableObject {
         guard !preparedLastPlayed, let item = continueWatching.first else { return }
         preparedLastPlayed = true
         let url = item.url
-        guard !["MP4", "MOV", "M4V"].contains(item.ext) else { return }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) {
-            SubtitleCache.shared.prepare(url)
-            _ = try? HLSSession.prepared(source: url, preferredAudio: nil)
+        guard !["MP4", "MOV", "M4V"].contains(item.ext), AppSettings.shared.usesAirPlayLately else { return }
+        let dolby = AppSettings.shared.airPlayDolby
+        // Efficiency cores, slowly: nobody waits for this.
+        DispatchQueue.global(qos: .background).asyncAfter(deadline: .now() + 5) {
+            SubtitleCache.shared.prepare(url, qos: .background)
+            _ = try? HLSSession.prepared(source: url, preferredAudio: nil, dolby: dolby)
         }
     }
 
@@ -374,9 +380,11 @@ final class Library: ObservableObject {
         return max(0, p.position - 3)
     }
 
-    func saveProgress(for item: VideoItem, position: Double, duration: Double) {
+    func saveProgress(for item: VideoItem, position: Double, duration: Double, quiet: Bool = false) {
         guard duration > 1, position >= 0 else { return }
+        quietProgress = quiet
         progress[item.id] = WatchProgress(position: position, duration: duration, updated: Date())
+        quietProgress = false
         persistProgress()
     }
 

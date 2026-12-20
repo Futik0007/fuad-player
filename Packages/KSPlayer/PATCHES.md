@@ -9,3 +9,5 @@ Kaynak: github.com/kingslay/KSPlayer, tag 2.3.4 (GPL-3.0). Sadece aşağıdaki d
 2. `AVPlayer/KSPlayerLayer.swift` `play()`: ekran kilidini (idle timer) artık uygulama yönetiyor.
 3. `MEPlayer/AudioEnginePlayer.swift`: 1× hızda `AVAudioUnitTimePitch` bypass (pil).
 4. `MEPlayer/MEPlayerItem.swift`: tampon kontrol zamanlayıcısı 20 Hz → 10 Hz (pil).
+
+5. `KSPlayerLayer` timer: no longer writes `MPNowPlayingInfoCenter` elapsed time every 0.1 s (the app sets time + rate on changes; iOS extrapolates).

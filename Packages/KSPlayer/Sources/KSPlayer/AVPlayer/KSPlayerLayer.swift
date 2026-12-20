@@ -181,9 +181,8 @@ open class KSPlayerLayer: NSObject {
             // 一个兜底保护，正常不能走到这里
             self.state = .bufferFinished
         }
-        if self.player.isPlaying {
-            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] = self.player.currentPlaybackTime
-        }
+        // Fuad Player: the lock-screen time is not rewritten 10× a second (each write wakes the system's
+        // media service); the app sets time + rate on play/pause/seek/speed and iOS counts on by itself.
     }
 
     private var urls = [URL]()

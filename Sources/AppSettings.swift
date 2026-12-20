@@ -35,6 +35,12 @@ final class AppSettings: ObservableObject {
     @Published var autoPiP: Bool { didSet { save(autoPiP, "autoPiP.v2") } }
     /// AirPlay to a TV: send Dolby (AC3/E-AC3) as it is instead of converting it to stereo AAC on the phone.
     @Published var airPlayDolby: Bool { didSet { save(airPlayDolby, "airPlayDolby") } }
+    /// Last AirPlay use: AirPlay is prepared ahead only for people who use it.
+    var lastAirPlay: Date? {
+        get { UserDefaults.standard.object(forKey: "lastAirPlay") as? Date }
+        set { UserDefaults.standard.set(newValue, forKey: "lastAirPlay") }
+    }
+    var usesAirPlayLately: Bool { lastAirPlay.map { Date().timeIntervalSince($0) < 30 * 86400 } ?? false }
     @Published var landscapeLock: Bool { didSet { save(landscapeLock, "landscapeLock") } }
     @Published var defaultSpeed: Double { didSet { save(defaultSpeed, "defaultSpeed") } }
     @Published var skipIntros: SkipIntroMode { didSet { save(skipIntros.rawValue, "skipIntros") } }
