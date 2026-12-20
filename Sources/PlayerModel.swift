@@ -90,7 +90,19 @@ final class PlayerModel: ObservableObject {
     // are switched to the AVPlayer engine while an AirPlay route is active (picture + sound on the TV).
     @Published private(set) var engineToken = 0
     @Published private(set) var airPlayActive = false {
-        didSet { if airPlayActive { MacRemote.shared.startBrowsing() } }
+        didSet {
+            guard airPlayActive != oldValue else { return }
+            if airPlayActive {
+                MacRemote.shared.startBrowsing()
+                // Looking for the Mac helper costs network wake-ups: stop if the receiver isn't one.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+                    guard let self, self.airPlayActive, self.remoteMac == nil else { return }
+                    MacRemote.shared.stopBrowsing()
+                }
+            } else {
+                MacRemote.shared.stopBrowsing()
+            }
+        }
     }
     /// While AirPlay is active for an MKV, playback uses an MP4 copy made by `Remuxer`.
     @Published private(set) var playbackURL: URL?
@@ -349,8 +361,15 @@ final class PlayerModel: ObservableObject {
 
     // MARK: - Ticker
 
+    private var backgroundTicks = 0
+
     private func tick() {
         guard let player else { return }
+        // Screen locked / app in the background: once a second is plenty (fewer wake-ups).
+        if UIApplication.shared.applicationState == .background {
+            backgroundTicks += 1
+            if backgroundTicks % 4 != 0 { return }
+        }
         let t = player.currentPlaybackTime
         if t.isFinite, !isScrubbing, resumeAt == nil { now = max(0, t) }
         // Publishing re-renders the player UI, so only do it when something on screen shows it.
@@ -1778,6 +1797,7 @@ final class PlayerModel: ObservableObject {
         backgroundWork?.cancel()
         prepareWork?.cancel()
         hlsSession?.releasePieces()
+        MacRemote.shared.stopBrowsing()
         lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
         lifecycleObservers = []
         releaseExternalDisplay()

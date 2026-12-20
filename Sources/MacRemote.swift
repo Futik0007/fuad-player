@@ -46,6 +46,14 @@ final class MacRemote: ObservableObject {
         self.browser = browser
     }
 
+    /// Stops looking (when AirPlay ends, or when the receiver isn't a Mac): no network traffic left behind.
+    func stopBrowsing() {
+        browser?.cancel()
+        browser = nil
+        disconnect()
+        macs = [:]
+    }
+
     private func update(_ results: Set<NWBrowser.Result>) {
         var found: [String: NWEndpoint] = [:]
         for result in results {
