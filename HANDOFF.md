@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.38** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.39** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -171,6 +171,14 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - `Library.progress` artık @Published değil (willSet + `quietProgress`): oynatma sırasındaki 10 sn'lik kayıtlar (`saveProgress(quiet: true)`) arkadaki kütüphaneyi yeniden çizmiyor; kapanışta normal kayıt yayınlıyor.
 - AirPlay ön hazırlığı (altyazı önbelleği + HLS oturumu) `.background` QoS'ta (verimlilik çekirdekleri) ve yalnızca son 30 günde AirPlay kullanıldıysa (`AppSettings.lastAirPlay`, startAirPlay'de yazılıyor).
 - 2.37 hatası düzeltildi: ön hazırlık `dolby: false` anahtarıyla yapılıyordu, TV'ye başlarken `dolby: true` arandığı için hazır oturum kullanılmıyordu. Artık ön hazırlık `settings.airPlayDolby` ile.
+
+## 6r. 2.39 (20 Aralık) — Skip Intro / Recap / Credits (Infuse 8.4 gibi)
+- Infuse kendisi tespit etmiyor: 8.4'ten beri iki ücretsiz topluluk veritabanını soruyor — **TheIntroDB** (`api.theintrodb.org/v4/media`, tvdb/tmdb/imdb id + season/episode + duration_ms; intro/recap/credits/preview dizileri, start_ms/end_ms; intro start null = baştan, credits end null = sona kadar, end 0 = yok; anonim 30 istek/10 sn) ve **IntroDB** (`api.introdb.app/segments`, imdb_id + season/episode veya is_movie; intro/recap/outro, start_sec/end_sec). Infuse işaretleri oynatma başlarken çekip 30 gün saklıyor.
+- `Sources/SkipMarkers.swift`: ikisini paralel sorar, tür başına önce TheIntroDB sonra IntroDB; geçersizleri atar (ters, <3 sn, süreyi aşan, bölümün %30'undan uzun intro); credits+preview birleşir. Disk önbelleği `Caches/SkipMarkers/<md5(relativePath)>.json`: bulunan 30 gün, bulunamayan 1 gün; ağ yoksa kaydetmez.
+- Kimlikler: `MediaMetadata` artık `tvdbID/tmdbID/imdbID` tutuyor (TVmaze `externals`, TMDB `external_ids` / film `imdb_id`). Eski kayıtlarda yoksa `MetadataStore.externalIDs(queries:)` TVmaze'den tek istekle bulur.
+- PlayerModel: `loadOnlineMarkers()` readyToPlay'de (dosya başına bir kez, motor değişiminde tekrar yok). Dosyanın bölüm adları (Intro/Credits) önce gelir, yoksa çevrimiçi işaretler. Yeni tür `.recap` ("Skip Recap", Skip Intros ayarına bağlı). Playback Stats'ta "Skip markers" satırı (kaynak / "not in the databases yet" / "show not identified").
+- Varsayılan: Skip Intros ve Skip Credits **Auto (Delay)** (yeni anahtarlar `skipIntros.v2`/`skipCredits.v2`): düğme sağ altta 5 sn geri sayımla çıkar, sonra atlar. Üst çubukta ⏭ (forward.end.circle) düğmesi ikisini birden otomatik ↔ sadece düğme yapar (`AppSettings.autoSkip`).
+- Filmler: kimlik sadece TMDB anahtarı varsa (iTunes'tan gelen filmde id yok).
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
