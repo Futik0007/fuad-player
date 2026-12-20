@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.34** (commit `f3ad066`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.35** (commit `c2941e7`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -141,6 +141,12 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - **Kullanıcı: 2.33'te Samsung'da her şey sorunsuz** (altyazı dahil, HLS hızlı başlıyor). Samsung altyazı sorunu = MP4 kopyaya düşme idi (KSPlayer yaması çözdü).
 - **2.34:** altyazı listesi artık 1 dakikalık parçalar (`subtitlePieceLength = 60`, ~50 istek), cue yalnızca başladığı parçada. 2.34'te altyazı kaybolursa 2.33'teki segment başına VTT'ye (commit 6438148) geri dönülmeli.
 - Hâlâ görünmüyorsa denenecekler: Samsung'un AirPlay ayarlarında "Altyazı ve Açıklamalı Altyazı" açık mı; X-TIMESTAMP-MAP / 10 sn kaydırmayı kaldırmak; cue ayarlarını kaldırmak.
+
+## 6n. 2.35 (20 Aralık 10:00) — pil
+- Kullanıcının pil ekranı (19 Aralık, eski sürümler 2.27–2.30): Fuad Player %21 (ekranda 53 dk, arka planda 28 dk), Infuse %7 (ekranda 17 dk, arka planda 51 dk). Farkın büyük kısmı o günkü hatalardan: AirPlay'de ekran açık kalıyordu (2.30'da düzeldi), Samsung'da her seferinde tüm bölüm MP4'e kopyalanıp sesi baştan sona dönüştürülüyordu (2.33'te düzeldi), ~800 altyazı isteği (2.34).
+- **2.35:** MacRemote Bonjour araması AirPlay bitince ve alıcı Mac değilse 20 sn sonra duruyor (`stopBrowsing`; önceden hiç durmuyordu). Arka planda ticker 1 Hz.
+- Karşılaştırma için kullanıcıdan 2.35 ile temiz bir günün pil ekranı istendi.
+- Sıradaki pil fikirleri: Samsung'a AC3'ü dönüştürmeden kopyalamak (ses dönüştürme CPU'su), MP4/MOV'u yerelde AVPlayer ile oynatmak.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
