@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.36** (commit `a9c66e3`) · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.37** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -157,6 +157,12 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - Ses: video açıkken (`Library.current?.nowPlaying != nil`) Slovo sesi oturumu değiştirmiyor (`Speaker.keepsHostSession`) ve arka planda süreci kapatmıyor (Slovo'nun "boştayken exit(0)" hilesi sadece video yokken).
 - Slovo verisi: yeni kurulumda boş başlar; kullanıcı eski Slovo'dan aldığı yedeği Slovo sekmesi → Ayarlar → Yedek → "Yedekten geri yükle" ile yükleyecek. Otomatik yedek `Documents/Slovo-yedek.json` (Fuad Player'ın Belgeler klasörü).
 - Derleme ilk denemede başarılı (build 47). Telefonda test bekleniyor: widget, hoparlör düğmesi, kısayol, yedekten geri yükleme.
+
+## 6p. 2.37 (20 Aralık 16:30) — pil: Dolby'yi TV'ye dönüştürmeden gönder
+- Kullanıcının 20 Aralık pil ekranları (12:47 / 14:10 / 14:37): Fuad Player 16 dk ekranda + 40 dk arka planda (gece 00–01 AirPlay testleri, eski sürümler 2.30–2.34) ≈ %13; Infuse 6 dk + 2 sa 38 dk ≈ %11 (12:47'de). Dakika başına Fuad Player hâlâ ~2–3 kat. 2.35 düzeltmelerinden sonra temiz gün ölçümü bekleniyor.
+- **2.37:** HLS'te AC3/E-AC3 ses artık TV'ye olduğu gibi kopyalanıyor (CODECS `ac-3`/`ec-3`, ADTS yok, dönüştürme yok) → telefonda ses çözme+AAC kodlama yok, TV 5.1 alıyor. Mac'e (cihaz adında "mac" ya da MacRemote eşleşmesi) her zaman AAC. Ayar: Settings → Audio → "Dolby to TVs over AirPlay" (varsayılan açık; TV'de ses yoksa kapat). Playback Stats AirPlay satırında "Dolby sound / AAC sound / AAC (converted)".
+- Not: Samsung'da cihaz adı `AVAudioSession` portName'den "AirPlay" olarak geliyor (gerçek ad değil); Mac ayrımı bu yüzden sınırlı.
+- Sıradaki pil fikri: her segmentte dosyayı yeniden açıp `find_stream_info` yapmak yerine okuyucuyu segmentler arasında saklamak.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
