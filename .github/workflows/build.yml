@@ -24,6 +24,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Slovo (vocabulary app + widget) is built into Fuad Player from its own repo.
+      - uses: actions/checkout@v4
+        with:
+          repository: Futik0007/lingo
+          path: slovo
+
       - name: Select Xcode
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
@@ -60,6 +66,14 @@ jobs:
           APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
           mkdir -p Payload
           cp -R "$APP" Payload/
+          # Ad-hoc signature carrying the entitlements (App Group shared by the app and the Slovo widget):
+          # AltStore reads them from here when it signs the app with your Apple ID.
+          A="Payload/$(basename "$APP")"
+          for f in "$A"/Frameworks/*; do [ -e "$f" ] && codesign -f -s - "$f"; done
+          for x in "$A"/PlugIns/*.appex; do codesign -f -s - --entitlements Config/SlovoWidget.entitlements "$x"; done
+          codesign -f -s - --entitlements Config/FuadPlayer.entitlements "$A"
+          codesign -d --entitlements - "$A" 2>/dev/null | head -20
+          ls "$A/PlugIns"
           zip -qry FuadPlayer.ipa Payload
           ls -lh FuadPlayer.ipa
           VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")

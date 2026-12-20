@@ -6,6 +6,11 @@ import UIKit
 final class AppDelegate: NSObject, UIApplicationDelegate {
     static var orientationMask: UIInterfaceOrientationMask = .allButUpsideDown
 
+    func application(_: UIApplication, didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        SlovoHost.launched()
+        return true
+    }
+
     func application(_: UIApplication, supportedInterfaceOrientationsFor _: UIWindow?) -> UIInterfaceOrientationMask {
         AppDelegate.orientationMask
     }
@@ -19,7 +24,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             config.delegateClass = ExternalSceneDelegate.self
             return config
         }
-        return UISceneConfiguration(name: nil, sessionRole: session.role)
+        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+        config.delegateClass = MainSceneDelegate.self
+        return config
     }
 }
 

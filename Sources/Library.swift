@@ -58,6 +58,9 @@ enum LibrarySort: String, CaseIterable, Identifiable {
 
 @MainActor
 final class Library: ObservableObject {
+    /// The app's library (for code outside the view tree, e.g. Slovo's background speech).
+    static weak var current: Library?
+
     static let videoExtensions: Set<String> = [
         "mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "m2ts", "mts", "wmv", "flv", "mpg", "mpeg",
         "3gp", "ogv", "vob", "rmvb", "rm", "asf", "divx", "f4v",
@@ -106,6 +109,7 @@ final class Library: ObservableObject {
         }
         reload()
         startWatching()
+        Library.current = self
     }
 
     // MARK: - Watching the Documents folder (new files copied via the Files app appear by themselves)

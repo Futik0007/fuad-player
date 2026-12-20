@@ -27,11 +27,18 @@ struct LibraryView: View {
             SearchView()
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
                 .tag(2)
+            SlovoTab()
+                .tabItem { Label("Slovo", systemImage: "character.book.closed.fill") }
+                .tag(SlovoHost.tab)
             SettingsView(updater: updater)
                 .tabItem { Label("Settings", systemImage: "gearshape.fill") }
                 .tag(3)
         }
         .tint(.orange)
+        .onReceive(SlovoHost.shared.$requestedTab.compactMap { $0 }) { requested in
+            tab = requested
+            SlovoHost.shared.requestedTab = nil
+        }
         .fullScreenCover(item: $library.nowPlaying) { item in
             PlayerScreen(item: item, library: library)
         }

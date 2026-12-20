@@ -2,7 +2,7 @@ name: FuadPlayer
 options:
   bundleIdPrefix: com.futik0007
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "26.0"
   createIntermediateGroups: true
 
 packages:
@@ -18,11 +18,21 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+      # Slovo (vocabulary app + widget) from github.com/Futik0007/lingo, checked out as slovo/ by CI.
+      - path: slovo/App
+        excludes: [SlovoApp.swift, Updater.swift, Assets.xcassets, Info.plist, Slovo.entitlements]
+      - path: slovo/Shared
+    entitlements:
+      path: Config/FuadPlayer.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.fuad.slovo
     dependencies:
       - package: KSPlayer
         product: KSPlayer
       - package: FFmpegKit
         product: FFmpegKit
+      - target: SlovoWidget
     info:
       path: Sources/Info.plist
       properties:
@@ -38,6 +48,14 @@ targets:
               - UISceneConfigurationName: External Display
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).ExternalSceneDelegate
         LSApplicationQueriesSchemes: [altstore]
+        CFBundleURLTypes:
+          - CFBundleURLName: com.futik0007.fuadplayer.slovo
+            CFBundleURLSchemes: [slovo]
+        UIApplicationShortcutItems:
+          - UIApplicationShortcutItemType: slovo
+            UIApplicationShortcutItemTitle: Slovo
+            UIApplicationShortcutItemSubtitle: Kelimeler
+            UIApplicationShortcutItemIconSymbolName: character.book.closed.fill
         UIBackgroundModes: [audio]
         UIFileSharingEnabled: true
         NSPhotoLibraryAddUsageDescription: Fuad Player saves video screenshots to your photo library.
@@ -89,7 +107,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.futik0007.fuadplayer
         PRODUCT_NAME: FuadPlayer
-        MARKETING_VERSION: "2.35"
+        MARKETING_VERSION: "2.36"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
@@ -100,3 +118,39 @@ targets:
         CODE_SIGN_IDENTITY: ""
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         FP_COMMIT: local
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) SLOVO_EMBEDDED
+
+  # Slovo's Home Screen widget (sources from slovo/).
+  SlovoWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: slovo/Widget
+        excludes: [Info.plist, SlovoWidget.entitlements]
+      - path: slovo/Shared
+    entitlements:
+      path: Config/SlovoWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.fuad.slovo
+    info:
+      path: Config/SlovoWidget-Info.plist
+      properties:
+        CFBundleDisplayName: Slovo
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.futik0007.fuadplayer.slovowidget
+        PRODUCT_NAME: SlovoWidget
+        MARKETING_VERSION: "2.36"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        ENABLE_USER_SCRIPT_SANDBOXING: NO

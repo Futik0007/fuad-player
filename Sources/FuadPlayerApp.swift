@@ -6,6 +6,7 @@ import SwiftUI
 struct FuadPlayerApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var library = Library()
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         // FFmpeg-based engine for everything (MKV, AVI, MP4, …): it supports volume boost, audio delay,
@@ -28,7 +29,18 @@ struct FuadPlayerApp: App {
                 .environmentObject(library)
                 .preferredColorScheme(.dark)
                 .onOpenURL { url in
-                    library.handleOpened(url: url)
+                    if url.scheme == "slovo" {
+                        SlovoHost.shared.open(url)
+                    } else {
+                        library.handleOpened(url: url)
+                    }
+                }
+                .onChange(of: scenePhase) { phase in
+                    if phase == .active {
+                        SlovoLifecycle.becameActive(SlovoHost.shared.model)
+                    } else if phase == .background {
+                        SlovoLifecycle.enteredBackground()
+                    }
                 }
         }
     }
