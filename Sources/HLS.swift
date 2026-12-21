@@ -53,8 +53,8 @@ final class HLSSession: @unchecked Sendable {
     static let offset: Double = 10
 
     private let lock = NSLock()
-    private var cache: [Int: Data] = [:]
-    private var cacheOrder: [Int] = []
+    private var cache: [String: Data] = [:]
+    private var cacheOrder: [String] = []
     /// What the receiver asked for (Playback Info): playlists, segments, subtitle pieces.
     private(set) var requestLog: (master: Int, video: Int, segments: Int, subPlaylists: Int, subPieces: Int, lastName: String) = (0, 0, 0, 0, 0, "")
     private func log(_ name: String) {
@@ -218,20 +218,24 @@ final class HLSSession: @unchecked Sendable {
     // MARK: - HTTP answers
 
     /// (body, content type) for a file name in the session's folder, or nil.
-    func response(for name: String) -> (Data, String)? {
-        log(name)
+    func response(for fullName: String) -> (Data, String)? {
+        // "v-…": the stream without sound (for the TV), "a-…": only its sound (for the phone).
+        let part = Part(name: fullName)
+        let name = String(fullName.dropFirst(part.rawValue.count))
+        if part != .audio { log(name) }
+        if part == .audio, audioStream == nil { return nil }
         let playlist = "application/vnd.apple.mpegurl"
         switch name {
-        case "master.m3u8": return (Data(masterPlaylist(subtitle: nil).utf8), playlist)
-        case "video.m3u8": return (Data(mediaPlaylist().utf8), playlist)
+        case "master.m3u8": return (Data(masterPlaylist(subtitle: nil, part: part).utf8), playlist)
+        case "video.m3u8": return (Data(mediaPlaylist(part: part).utf8), playlist)
         default: break
         }
         // master_s<i>.m3u8: the same stream with subtitle i as its only (default) subtitle.
         if name.hasPrefix("master_s"), name.hasSuffix(".m3u8"), let i = Int(name.dropFirst(8).dropLast(5)), i >= 0, i < subtitles.count {
-            return (Data(masterPlaylist(subtitle: i).utf8), playlist)
+            return (Data(masterPlaylist(subtitle: i, part: part).utf8), playlist)
         }
         if name.hasPrefix("seg"), name.hasSuffix(".ts"), let n = Int(name.dropFirst(3).dropLast(3)), n >= 0, n < segments.count {
-            return (try? segment(n)).map { ($0, "video/mp2t") }
+            return (try? segment(n, part: part)).map { ($0, "video/mp2t") }
         }
         // sub<i>.m3u8, sub<i>_<n>.vtt (subtitle pieces line up with the video segments)
         if name.hasPrefix("sub"), let dot = name.firstIndex(of: ".") {
@@ -247,13 +251,23 @@ final class HLSSession: @unchecked Sendable {
     }
 
     /// Playlist name for a stream with this subtitle on (nil: no subtitles).
-    static func masterName(subtitle: Int?) -> String {
-        subtitle.map { "master_s\($0).m3u8" } ?? "master.m3u8"
+    static func masterName(subtitle: Int?, part: Part = .all) -> String {
+        part.rawValue + (subtitle.map { "master_s\($0).m3u8" } ?? "master.m3u8")
     }
+
+    /// Which of the file's streams a playlist / segment carries (the name's prefix).
+    enum Part: String {
+        case all = "", video = "v-", audio = "a-"
+        init(name: String) {
+            self = name.hasPrefix("v-") ? .video : name.hasPrefix("a-") ? .audio : .all
+        }
+    }
+
+    var hasAudio: Bool { audioStream != nil }
 
     /// TVs and the Mac ignore subtitle changes sent while playing and often never turn on a
     /// non-default one, so the chosen subtitle is the stream's only one, marked default.
-    private func masterPlaylist(subtitle: Int?) -> String {
+    private func masterPlaylist(subtitle: Int?, part: Part) -> String {
         var lines = ["#EXTM3U", "#EXT-X-VERSION:4", "#EXT-X-INDEPENDENT-SEGMENTS"]
         if let i = subtitle {
             let sub = subtitles[i]
@@ -266,21 +280,24 @@ final class HLSSession: @unchecked Sendable {
             attributes += ",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI=\"sub\(i).m3u8\""
             lines.append("#EXT-X-MEDIA:" + attributes)
         }
-        var info = "#EXT-X-STREAM-INF:BANDWIDTH=\(bandwidth),CODECS=\"\(codecs)\""
-        if let resolution { info += ",RESOLUTION=\(resolution)" }
+        // codecs = "avc1.…" or "avc1.…,<audio>"
+        let list = codecs.split(separator: ",").map(String.init)
+        let used = part == .video ? list[0] : part == .audio ? (list.last ?? "mp4a.40.2") : codecs
+        var info = "#EXT-X-STREAM-INF:BANDWIDTH=\(part == .audio ? 800_000 : bandwidth),CODECS=\"\(used)\""
+        if part != .audio, let resolution { info += ",RESOLUTION=\(resolution)" }
         if subtitle != nil { info += ",SUBTITLES=\"subs\"" }
         lines.append(info)
-        lines.append("video.m3u8")
+        lines.append(part.rawValue + "video.m3u8")
         return lines.joined(separator: "\n") + "\n"
     }
 
-    private func mediaPlaylist() -> String {
+    private func mediaPlaylist(part: Part) -> String {
         let target = Int((segments.map { $0.end - $0.start }.max() ?? 4).rounded(.up))
         var lines = ["#EXTM3U", "#EXT-X-VERSION:4", "#EXT-X-TARGETDURATION:\(target)", "#EXT-X-MEDIA-SEQUENCE:0",
                      "#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-INDEPENDENT-SEGMENTS"]
         for (n, segment) in segments.enumerated() {
             lines.append(String(format: "#EXTINF:%.3f,", segment.end - segment.start))
-            lines.append("seg\(n).ts")
+            lines.append("\(part.rawValue)seg\(n).ts")
         }
         lines.append("#EXT-X-ENDLIST")
         return lines.joined(separator: "\n") + "\n"
@@ -322,20 +339,21 @@ final class HLSSession: @unchecked Sendable {
 
     // MARK: - One segment
 
-    func segment(_ n: Int) throws -> Data {
+    func segment(_ n: Int, part: Part = .all) throws -> Data {
+        let key = "\(part.rawValue)\(n)"
         lock.lock()
-        if let cached = cache[n] { lock.unlock(); return cached }
+        if let cached = cache[key] { lock.unlock(); return cached }
         lock.unlock()
-        let data = try makeSegment(n)
+        let data = try makeSegment(n, part: part)
         lock.lock()
-        cache[n] = data
-        cacheOrder.append(n)
-        if cacheOrder.count > 8 { cache[cacheOrder.removeFirst()] = nil }
+        if cache[key] == nil { cacheOrder.append(key) }
+        cache[key] = data
+        if cacheOrder.count > 10 { cache[cacheOrder.removeFirst()] = nil }
         lock.unlock()
         return data
     }
 
-    private func makeSegment(_ n: Int) throws -> Data {
+    private func makeSegment(_ n: Int, part: Part) throws -> Data {
         let segment = segments[n]
         let last = n == segments.count - 1
         var context: UnsafeMutablePointer<AVFormatContext>?
@@ -347,8 +365,9 @@ final class HLSSession: @unchecked Sendable {
         let vi = Int(videoStream)
         let count = Int(ictx.pointee.nb_streams)
         guard vi < count, let ist = ictx.pointee.streams[vi] else { throw Failure.segment }
-        let ai = audioStream.map(Int.init).flatMap { $0 < count ? $0 : nil }
-        for i in 0 ..< count where i != vi && i != ai { ictx.pointee.streams[i]?.pointee.discard = AVDISCARD_ALL }
+        let ai = part == .video ? nil : audioStream.map(Int.init).flatMap { $0 < count ? $0 : nil }
+        if part == .audio, ai == nil { throw Failure.segment }
+        for i in 0 ..< count where (i != vi || part == .audio) && i != ai { ictx.pointee.streams[i]?.pointee.discard = AVDISCARD_ALL }
         let vtb = ist.pointee.time_base
         let vtbSeconds = Double(vtb.num) / Double(max(1, vtb.den))
 
@@ -367,11 +386,15 @@ final class HLSSession: @unchecked Sendable {
             avformat_free_context(octx)
         }
 
-        guard let vost = avformat_new_stream(octx, nil), avcodec_parameters_copy(vost.pointee.codecpar, ist.pointee.codecpar) >= 0 else {
-            throw Failure.segment
+        var vost: UnsafeMutablePointer<AVStream>?
+        if part != .audio {
+            guard let s = avformat_new_stream(octx, nil), avcodec_parameters_copy(s.pointee.codecpar, ist.pointee.codecpar) >= 0 else {
+                throw Failure.segment
+            }
+            s.pointee.codecpar.pointee.codec_tag = 0
+            s.pointee.time_base = AVRational(num: 1, den: 90000)
+            vost = s
         }
-        vost.pointee.codecpar.pointee.codec_tag = 0
-        vost.pointee.time_base = AVRational(num: 1, den: 90000)
 
         // Audio: copied AAC or AAC made from the source, both written as ADTS.
         var transcoder: AudioTranscoder?
@@ -424,7 +447,6 @@ final class HLSSession: @unchecked Sendable {
         defer { av_dict_free(&options) }
         guard avformat_write_header(octx, &options) >= 0 else { throw Failure.segment }
 
-        let videoOffset = Int64(Self.offset * Double(vost.pointee.time_base.den) / Double(vost.pointee.time_base.num))
         func write(_ packet: UnsafeMutablePointer<AVPacket>, from tb: AVRational, to ost: UnsafeMutablePointer<AVStream>) {
             av_packet_rescale_ts(packet, tb, ost.pointee.time_base)
             let offset = Int64(Self.offset * Double(ost.pointee.time_base.den) / Double(ost.pointee.time_base.num))
@@ -454,7 +476,6 @@ final class HLSSession: @unchecked Sendable {
                 writeAudio(p, from: transcoder.encoder.pointee.time_base)
             }
         }
-        _ = videoOffset
 
         guard let packet = av_packet_alloc() else { throw Failure.segment }
         defer {
@@ -462,7 +483,7 @@ final class HLSSession: @unchecked Sendable {
             av_packet_free(&p)
         }
         let ainTBSeconds = Double(ainTB.num) / Double(max(1, ainTB.den))
-        var videoStarted = false, videoDone = false
+        var videoStarted = vost == nil, videoDone = vost == nil
         var audioDone = ai == nil
         var reachedEnd = false
         while !(videoDone && audioDone) {
@@ -470,7 +491,7 @@ final class HLSSession: @unchecked Sendable {
             defer { av_packet_unref(packet) }
             let si = Int(packet.pointee.stream_index)
             if si == vi {
-                guard !videoDone else { continue }
+                guard !videoDone, let vost else { continue }
                 let pts = packet.pointee.pts != Int64.min ? Double(packet.pointee.pts) * vtbSeconds : nil
                 let key = (packet.pointee.flags & AV_PKT_FLAG_KEY) != 0
                 if !videoStarted {

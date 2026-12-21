@@ -488,7 +488,10 @@ public extension KSOptions {
         return Int(ncpu)
     }
 
+    /// Fuad Player: true while the app runs its own audio session (sound on the phone, picture on the TV).
+    static var keepsAudioSession = false
     static func setAudioSession() {
+        if keepsAudioSession { return }
         #if os(macOS)
 //        try? AVAudioSession.sharedInstance().setRouteSharingPolicy(.longFormAudio)
         #else

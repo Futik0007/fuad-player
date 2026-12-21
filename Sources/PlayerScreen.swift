@@ -563,6 +563,7 @@ private struct PlayerControls: View {
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.3), radius: 4)
                 Spacer(minLength: 12)
+                if model.airPlayActive { soundPlaceMenu }
                 GlassGroup {
                     IconButton(icon: "gearshape.fill") { togglePanel(.quickMenu) }
                     AirPlayButton().frame(width: 44, height: 40)
@@ -573,6 +574,23 @@ private struct PlayerControls: View {
                 .anchorPreference(key: ButtonGroupBoundsKey.self, value: .bounds) { $0 }
             }
             Scrubber(model: model)
+        }
+    }
+
+    /// AirPlay: where the sound comes from.
+    private var soundPlaceMenu: some View {
+        Menu {
+            Picker("Sound", selection: Binding(get: { model.settings.airPlaySoundOnPhone }, set: { model.setAirPlaySound(onPhone: $0) })) {
+                Label("Sound on the TV", systemImage: "tv").tag(false)
+                Label("Sound on iPhone / AirPods", systemImage: "iphone").tag(true)
+            }
+        } label: {
+            Label(model.settings.airPlaySoundOnPhone ? "iPhone" : "TV", systemImage: "speaker.wave.2.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .frame(height: 40)
+                .glassCapsule()
         }
     }
 

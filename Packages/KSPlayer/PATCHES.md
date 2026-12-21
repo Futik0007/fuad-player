@@ -11,3 +11,4 @@ Kaynak: github.com/kingslay/KSPlayer, tag 2.3.4 (GPL-3.0). Sadece aşağıdaki d
 4. `MEPlayer/MEPlayerItem.swift`: tampon kontrol zamanlayıcısı 20 Hz → 10 Hz (pil).
 
 5. `KSPlayerLayer` timer: no longer writes `MPNowPlayingInfoCenter` elapsed time every 0.1 s (the app sets time + rate on changes; iOS extrapolates).
+6. `KSOptions.keepsAudioSession`: while true, `setAudioSession()` leaves the audio session alone (sound on the phone during AirPlay, see `Sources/PhoneSound.swift`).

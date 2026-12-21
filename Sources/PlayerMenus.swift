@@ -394,6 +394,21 @@ struct AdvancedOptionsView: View {
                 model.nightMode = $0
             }
         }
+        link("AirPlay Sound", value: settings.airPlaySoundOnPhone ? "iPhone" : "TV") {
+            ChoiceList(title: "AirPlay Sound", options: [(false, "TV"), (true, "iPhone / AirPods")],
+                       isSelected: { $0 == settings.airPlaySoundOnPhone },
+                       footer: "iPhone: the picture plays on the TV and the sound here (speaker, AirPods…). Test version: iOS may refuse it.") {
+                model.setAirPlaySound(onPhone: $0)
+            }
+        }
+        if settings.airPlaySoundOnPhone {
+            delayRow("iPhone Sound Delay", value: $settings.phoneSoundDelayMs, step: 50)
+            link("iPhone Sound Method", value: PhoneSoundMethod(rawValue: settings.phoneSoundMethod)?.name ?? "Auto") {
+                ChoiceList(title: "iPhone Sound Method", options: [(-1, "Auto")] + PhoneSoundMethod.allCases.map { ($0.rawValue, $0.name) },
+                           isSelected: { $0 == settings.phoneSoundMethod },
+                           footer: "Auto tries 1, 2 and 3 and keeps the first that works.") { model.setPhoneSoundMethod($0) }
+            }
+        }
         delayRow("Audio Delay", value: $model.audioDelayMs, step: 50)
     }
 
