@@ -107,7 +107,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.futik0007.fuadplayer
         PRODUCT_NAME: FuadPlayer
-        MARKETING_VERSION: "2.41"
+        MARKETING_VERSION: "2.42"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
@@ -145,7 +145,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.futik0007.fuadplayer.slovowidget
         PRODUCT_NAME: SlovoWidget
-        MARKETING_VERSION: "2.41"
+        MARKETING_VERSION: "2.42"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "6.0"

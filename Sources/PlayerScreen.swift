@@ -1085,7 +1085,7 @@ private struct StatsOverlay: View {
                         ForEach(rows.indices, id: \.self) { i in
                             HStack(alignment: .top, spacing: 8) {
                                 Text(rows[i].0).foregroundStyle(.white.opacity(0.6)).frame(width: 92, alignment: .leading)
-                                Text(rows[i].1).foregroundStyle(.white).lineLimit(2)
+                                Text(rows[i].1).foregroundStyle(.white).lineLimit(3)
                             }
                         }
                     }

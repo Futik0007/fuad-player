@@ -1255,7 +1255,8 @@ final class PlayerModel: ObservableObject {
                 mode = canAirPlayVideo ? "file over Wi-Fi" : (Self.plainAirPlayItems.contains(item.id) ? "MP4 copy (no subtitles)" : "MP4 copy")
             } else if playbackURL != nil { mode = "MP4 copy (file)" } else { mode = airPlaySoundOnly ? "sound only" : "preparing…" }
             rows.append(("AirPlay", mode + " · \(airPlayDeviceName)"))
-            if settings.airPlaySoundOnPhone {
+            rows.append(("TV DLNA", tvReport ?? "asking…"))
+            if settings.airPlaySoundOnPhone || !phoneSoundLog.isEmpty {
                 let route = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName).joined(separator: ", ")
                 rows.append(("Phone sound", (phoneSound?.status ?? "off") + " · out: \(route)"))
                 let tv = (player as? KSAVPlayer)?.isExternalPlaybackActive == true
@@ -1502,6 +1503,19 @@ final class PlayerModel: ObservableObject {
         return base.appendingPathComponent(HLSSession.masterName(subtitle: hlsSubtitle, part: video ? .video : .all))
     }
 
+    /// Playback Stats: does this TV also take videos over DLNA? Asked once, only while the stats are open.
+    @Published private(set) var tvReport: String?
+    private var tvReportIP: String?
+    private func askTVAboutDLNA() {
+        guard showStats, airPlayActive, isReady, let ip = AirPlayServer.shared.receiverIP, ip != tvReportIP else { return }
+        tvReportIP = ip
+        tvReport = nil
+        Task.detached(priority: .utility) { [weak self] in
+            let report = TVProbe.report(ip: ip)
+            await MainActor.run { self?.tvReport = report }
+        }
+    }
+
     private var tvShowsPicture: Bool { (player as? KSAVPlayer)?.isExternalPlaybackActive == true }
     private var soundIsOnAirPlay: Bool {
         AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
@@ -1659,6 +1673,8 @@ final class PlayerModel: ObservableObject {
         stopPhoneSound()
         phoneSoundLog = reason
         phoneSoundBlocked = true
+        // Don't repeat the whole search (and its flicker) at every AirPlay start.
+        settings.airPlaySoundOnPhone = false
         checkAirPlayRoute()
         if airPlayActive, usingHLS, let base = hlsBase {
             playbackURL = hlsURL(base)
@@ -1672,6 +1688,7 @@ final class PlayerModel: ObservableObject {
     /// While the sound is on the phone the audio route can't tell that AirPlay ended (the user picked
     /// "iPhone", TV off): then the TV player's picture is back here for a few seconds.
     private func checkPhoneSound() {
+        askTVAboutDLNA()
         guard phoneSoundActive, !phoneSoundBusy else { return }
         guard isReady, player is KSAVPlayer, !tvShowsPicture else {
             phoneTVLost = nil
@@ -1902,6 +1919,7 @@ final class PlayerModel: ObservableObject {
             stopPhoneSound()
             phoneSoundBlocked = true
             phoneSoundLog = "the TV refused a picture without sound"
+            settings.airPlaySoundOnPhone = false
             if resumeAt == nil, now > 1 { resumeAt = now }
             resumePlaying = true
             playbackURL = hlsURL(base)

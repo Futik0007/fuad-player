@@ -12,6 +12,9 @@ final class AirPlayServer: @unchecked Sendable {
     private var listener: NWListener?
     private var port: UInt16 = 0
     private var files: [String: URL] = [:] // "/<token>.mp4" → file
+    private var lastReceiver: String?
+    /// The TV's address on the Wi-Fi, once it has asked for something.
+    var receiverIP: String? { queue.sync { lastReceiver } }
     private var sessions: [String: HLSSession] = [:] // token → HLS stream (only the current one)
 
     /// An http address for the file on this phone's Wi-Fi address, or nil (no Wi-Fi / server failed).
@@ -70,6 +73,11 @@ final class AirPlayServer: @unchecked Sendable {
                 listener.newConnectionHandler = { [weak self] connection in
                     guard let self else { connection.cancel(); return }
                     connection.start(queue: self.queue)
+                    // Who fetches the video (the TV; the phone's own requests don't count).
+                    if case let .hostPort(host, _) = connection.endpoint, case let .ipv4(address) = host {
+                        let ip = address.rawValue.map(String.init).joined(separator: ".")
+                        if ip != Self.wifiAddress(), !ip.hasPrefix("127.") { self.lastReceiver = ip }
+                    }
                     self.readRequest(connection, buffer: Data())
                 }
                 self.listener = listener
