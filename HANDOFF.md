@@ -180,6 +180,13 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - Varsayılan: Skip Intros ve Skip Credits **Auto (Delay)** (yeni anahtarlar `skipIntros.v2`/`skipCredits.v2`): düğme sağ altta 5 sn geri sayımla çıkar, sonra atlar. Üst çubukta ⏭ (forward.end.circle) düğmesi ikisini birden otomatik ↔ sadece düğme yapar (`AppSettings.autoSkip`).
 - Filmler: kimlik sadece TMDB anahtarı varsa (iTunes'tan gelen filmde id yok).
 
+## 6s. AltStore kaynağı (21 Aralık)
+- AltStore "Update" düğmesini sadece bir kaynaktan (source) kurulan uygulamalar için gösteriyor; URL ile kurulan uygulama "Sideloaded" görünür ve güncelleme almaz.
+- CI artık `apps.json` (AltStore source) üretiyor: `.github/scripts/altstore_source.py` (sürüm, build = run_number, boyut, tarih, entitlements `Config/*.entitlements`'tan, privacy Info.plist'lerdeki `*UsageDescription`'dan, ikon `Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png`). İndirme URL'si `releases/download/latest/FuadPlayer.ipa`.
+- Yayın: "latest" sürümüne de ekleniyor ve ayrı `altstore` dalına force-push ediliyor. **Kaynak adresi:** `https://raw.githubusercontent.com/Futik0007/fuad-player/altstore/apps.json`.
+- AltStore IPA'yı kaynakla karşılaştırıyor (sürüm, build, entitlements, privacy): yeni bir izin/usage description eklenirse betik otomatik yazar.
+- Not: sadece build.yml değişen commit'ler push ile derlenmez (paths-ignore); `gh workflow run build.yml` ile tetiklenir.
+
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
 - 19 Aralık: 2.18 güncellemesi Finder'da telefon görünmezken geldi; kayıtta 13:31:42 usbmuxd yeniden başlatma → 13:32:44 "reachable again", yani servis işe yarıyor. Ama v1 günde ~140 kez yeniden başlatıyordu → **v2** yazıldı (3 dk bekleme, 15 dk kararlılık şartı, AltServer meşgulken / iPhone Mirroring açıkken dokunmaz). Kullanıcı v2'yi kurdu mu, kaydı bir gün sonra kontrol et.
