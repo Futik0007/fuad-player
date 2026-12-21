@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.42** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.43** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -206,6 +206,16 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - Playback Stats → "TV DLNA" satırı: "DLNA yes :port/yol · mkv+mp4…" → DLNA yolu yazılabilir; "DLNA no answer" → bu TV'de olmaz. Sadece istatistik açıkken, TV başına bir kez sorulur.
 - "Ses iPhone'da" denemeleri başarısız olunca ayar kendiliğinden TV'ye döner (her AirPlay'de gidip gelme olmaz).
 - Not: Claude'un Mac'teki kabuğu ev ağına çıkamıyor (proxy 403); ağ testleri uygulamanın içinden yapılmalı.
+
+## 6w. 2.43 (22 Aralık) — görüntü TV'de, ses iPhone'da: DLNA (TVCast)
+- 2.42 sonucu (kullanıcı): Freestyle 2 `SP-LFF3CLAXXTK · DLNA yes :9197/dmr · mkv+mp4+ts`. 2.41'deki AirPlay denemeleri (PhoneSound, v-/a- HLS halleri) **silindi**; 6u artık geçmiş.
+- Akış: AirPlay sırasında sağ alttaki "TV" menüsü → "Sound on iPhone / AirPods" → `startCast`: `DLNARenderer.find(ip)` (IP: `AirPlayServer.receiverIP`), `LocalSound.enter()` (playAndRecord, AirPlay'siz oturum → AirPlay biter, KSMEPlayer aynı yerden devam eder), `TVCast`.
+- `Sources/DLNARenderer.swift`: SSDP/HTTP (BSD soket), SetAVTransportURI (DIDL + `sec:CaptionInfoEx`), Play/Pause/Stop/Seek, GetPositionInfo, sessize alma (olmazsa ses 0) ve geri alma.
+- `Sources/TVCast.swift`: TV dosyayı kendisi oynatır (dönüştürme yok, sessiz), telefon aynı dosyanın sadece sesini çalar (video izi kapalı). TV saati tam saniye verdiği için `TVClock` aralık daraltır (simülasyon: 2–3 sn'de hazır, hata ~10–35 ms; TV gecikmesi sabitse `phoneSoundDelayMs` ile düzeltilir). Büyük fark: telefon bekler (`held`), küçük fark: hız ±%5. TV kumandasındaki duraklat/oynat telefona yansır. >30 sn duraklamadan sonra dosya yeniden açılır.
+- Altyazı: seçilen altyazı `.srt` olarak (`AirPlayServer.castURL`, `CaptionInfo.sec` başlığı). Resim altyazı (PGS) gönderilemez. MKV içindeki altyazıyı TV'nin kendisi de gösterebilir.
+- Sadece 1× hız. Bitince TV durur, sesi geri açılır, `LocalSound.leave()` → iOS genelde AirPlay'e kendisi döner. AirPlay listesi açılınca da oturum geri verilir (`airPlayListOpens`).
+- Uygulama zorla kapatılırsa TV sessiz kalabilir (kumandadan ses aç).
+- **Telefonda/TV'de henüz denenmedi.** Playback Stats: "TV picture" (durum, TV saati ±ms, gap) ve "Phone sound" (neden bitti).
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
