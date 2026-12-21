@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.39** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.40** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -186,6 +186,10 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - Yayın: "latest" sürümüne de ekleniyor ve ayrı `altstore` dalına force-push ediliyor. **Kaynak adresi:** `https://raw.githubusercontent.com/Futik0007/fuad-player/altstore/apps.json`.
 - AltStore IPA'yı kaynakla karşılaştırıyor (sürüm, build, entitlements, privacy): yeni bir izin/usage description eklenirse betik otomatik yazar.
 - Not: sadece build.yml değişen commit'ler push ile derlenmez (paths-ignore); `gh workflow run build.yml` ile tetiklenir.
+
+## 6t. 2.40 (21 Aralık)
+- AltStore'un OPEN düğmesi uygulamayı `altstore-<bundle id>://` bağlantısıyla açıyor; `onOpenURL` bunu dosya sanıp "Couldn't open ." gösteriyordu. Artık sadece `url.isFileURL` olanlar `Library.handleOpened`'a gidiyor (slovo:// ayrı).
+- Kullanıcı kaynağı ekledi, Fuad Player kaynağa bağlandı ("Fuad" geliştirici, OPEN). App ID: 6/10 (AltStore 2, Fuad Player 2, eski Slovo 2 — eski Slovo'nunkiler ~27 Aralık'ta düşer).
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
