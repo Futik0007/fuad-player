@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.40** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.41** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -190,6 +190,15 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 ## 6t. 2.40 (21 Aralık)
 - AltStore'un OPEN düğmesi uygulamayı `altstore-<bundle id>://` bağlantısıyla açıyor; `onOpenURL` bunu dosya sanıp "Couldn't open ." gösteriyordu. Artık sadece `url.isFileURL` olanlar `Library.handleOpened`'a gidiyor (slovo:// ayrı).
 - Kullanıcı kaynağı ekledi, Fuad Player kaynağa bağlandı ("Fuad" geliştirici, OPEN). App ID: 6/10 (AltStore 2, Fuad Player 2, eski Slovo 2 — eski Slovo'nunkiler ~27 Aralık'ta düşer).
+
+## 6u. 2.41 (22 Aralık) — DENEME: görüntü TV'de, ses iPhone'da
+- Amaç: normal AirPlay kalitesinde (yeniden kodlama yok) görüntü TV'ye, ses telefona / AirPods'a. Varsayılan kapalı (`airPlaySoundOnPhone`). **Telefonda henüz denenmedi**; iOS'un izin vereceği kesin değil.
+- HLS: aynı oturumun üç hali — `master…` (hepsi), `v-master…` (sadece görüntü, TV), `a-master.m3u8` (sadece ses, telefon). `HLSSession.Part`, segment önbellek anahtarı "<ön ek><n>".
+- `Sources/PhoneSound.swift`: ikinci AVPlayer (allowsExternalPlayback=false) a- akışını çalar, TV oynatıcısının saatini izler: >0,35 sn fark → ileriye tam seek + `setRate(time:atHostTime:)`; küçük kayma → hız en çok ±%4. Eşitken saniyede 1 kontrol.
+- iOS'un belgeli bir "sesi ayır" düğmesi yok. `PhoneSoundMethod`: 1 playAndRecord (AirPlay izni yok), 2 multiRoute, 3 ambient (ekran kilitlenince susar), 4 değiştirme (sadece elle). Otomatik: 1→2→3, her birinden sonra 4 sn TV görüntüsü (`isExternalPlaybackActive`) ve ses yolu kontrol edilir; hiçbiri olmazsa ses TV'ye döner.
+- KSPlayer yaması 6: `KSOptions.keepsAudioSession` true iken `setAudioSession()` dokunmaz. Bu sırada `checkAirPlayRoute` ses yoluna bakmaz; AirPlay'in bittiğini `checkPhoneSound` (TV görüntüsü 3 sn yok) anlar.
+- Arayüz: AirPlay sırasında sağ altta "TV / iPhone" menüsü; dişli → Audio: AirPlay Sound, iPhone Sound Delay (50 ms), iPhone Sound Method. Playback Stats: "Phone sound", "Phone method" satırları (hangi yöntem neden olmadı).
+- iOS izin vermezse B planı: Samsung'a AirPlay yerine DLNA (TV dosyayı kendisi oynatır, sesi kısılır); iOS ses yolu hiç karışmaz, eşitleme daha kaba.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
