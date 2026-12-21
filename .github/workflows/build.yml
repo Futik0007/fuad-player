@@ -80,6 +80,8 @@ jobs:
           BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
           printf '{"version":"%s","build":%s,"commit":"%s"}\n' "$VERSION" "$BUILD" "${GITHUB_SHA::7}" > version.json
           cat version.json
+          # AltStore source: My Apps then shows "Update" for Fuad Player by itself.
+          python3 .github/scripts/altstore_source.py "$A" FuadPlayer.ipa apps.json
 
       - uses: actions/upload-artifact@v4
         with:
@@ -91,4 +93,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest FuadPlayer.ipa version.json --title "Fuad Player (latest build)" --notes "Build ${GITHUB_SHA::7}" --latest
+          gh release create latest FuadPlayer.ipa version.json apps.json --title "Fuad Player (latest build)" --notes "Build ${GITHUB_SHA::7}" --latest
+          # The source also lives on its own branch (plain raw URL, no redirect): AltStore reads
+          # https://raw.githubusercontent.com/<repo>/altstore/apps.json
+          mkdir -p altstore-src && cp apps.json altstore-src/ && cd altstore-src
+          git init -q -b altstore
+          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" add apps.json
+          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" commit -qm "AltStore source: build ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" altstore
