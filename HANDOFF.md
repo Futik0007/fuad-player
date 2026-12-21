@@ -198,6 +198,7 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - iOS'un belgeli bir "sesi ayır" düğmesi yok. `PhoneSoundMethod`: 1 playAndRecord (AirPlay izni yok), 2 multiRoute, 3 ambient (ekran kilitlenince susar), 4 değiştirme (sadece elle). Otomatik: 1→2→3, her birinden sonra 4 sn TV görüntüsü (`isExternalPlaybackActive`) ve ses yolu kontrol edilir; hiçbiri olmazsa ses TV'ye döner.
 - KSPlayer yaması 6: `KSOptions.keepsAudioSession` true iken `setAudioSession()` dokunmaz. Bu sırada `checkAirPlayRoute` ses yoluna bakmaz; AirPlay'in bittiğini `checkPhoneSound` (TV görüntüsü 3 sn yok) anlar.
 - Arayüz: AirPlay sırasında sağ altta "TV / iPhone" menüsü; dişli → Audio: AirPlay Sound, iPhone Sound Delay (50 ms), iPhone Sound Method. Playback Stats: "Phone sound", "Phone method" satırları (hangi yöntem neden olmadı).
+- **Sonuç (kullanıcı, 22 Aralık 01:21, Freestyle 2, 2.41):** 1, 2 ve 3 üçü de "TV picture lost" → ses yolu AirPlay'den ayrılınca iOS TV görüntüsünü de kesiyor; ses TV'ye geri döndü (geri dönüş çalışıyor). 4 (elle) henüz denenmedi. Eksik: ayar açık kaldığı için her AirPlay'de denemeler tekrarlanır; hepsi başarısız olunca `airPlaySoundOnPhone` kapatılmalı.
 - iOS izin vermezse B planı: Samsung'a AirPlay yerine DLNA (TV dosyayı kendisi oynatır, sesi kısılır); iOS ses yolu hiç karışmaz, eşitleme daha kaba.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
