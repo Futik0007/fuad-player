@@ -31,9 +31,11 @@ struct FuadPlayerApp: App {
                 .onOpenURL { url in
                     if url.scheme == "slovo" {
                         SlovoHost.shared.open(url)
-                    } else {
+                    } else if url.isFileURL {
                         library.handleOpened(url: url)
                     }
+                    // Anything else only opens the app: AltStore's "Open" button uses its own
+                    // altstore-<bundle id>:// link, which is not a file.
                 }
                 .onChange(of: scenePhase) { phase in
                     if phase == .active {
