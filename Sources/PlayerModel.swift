@@ -59,6 +59,12 @@ final class PlayerModel: ObservableObject {
     // Sound
     @Published var speed: Double {
         didSet {
+            // The TV only plays at normal speed.
+            if cast != nil, speed != 1 {
+                speed = 1
+                showToast("Normal speed only while the picture is on the TV")
+                return
+            }
             coordinator.playbackRate = Float(speed)
             (options as? SmoothOptions)?.fastMode = speed > 1.2
         }
@@ -209,7 +215,7 @@ final class PlayerModel: ObservableObject {
 
     /// The screen may lock while a video plays on the TV/Mac (like Infuse); during local playback it stays on.
     private func updateIdleTimer() {
-        let off = isPlaying && !airPlayActive
+        let off = isPlaying && !airPlayActive && cast == nil
         // KSPlayer switches it on in play(), so compare with the real value.
         guard UIApplication.shared.isIdleTimerDisabled != off else { return }
         UIApplication.shared.isIdleTimerDisabled = off
@@ -227,11 +233,11 @@ final class PlayerModel: ObservableObject {
     private func enteringForeground() {
         backgroundWork?.cancel()
         backgroundWork = nil
-        resumeVideo()
+        if cast == nil { resumeVideo() }
     }
 
     private func suspendVideo() {
-        guard UIApplication.shared.applicationState == .background, isPlaying, !airPlayActive, !onExternalDisplay,
+        guard UIApplication.shared.applicationState == .background, isPlaying, !airPlayActive, !onExternalDisplay, cast == nil,
               let me = player as? KSMEPlayer, me.pipController?.isPictureInPictureActive != true,
               let smooth = options as? SmoothOptions, !smooth.videoSuspended,
               var track = me.tracks(mediaType: .video).first(where: { $0.isEnabled })
@@ -283,7 +289,8 @@ final class PlayerModel: ObservableObject {
         switch state {
         case .readyToPlay:
             isReady = true
-            if !KSOptions.keepsAudioSession { Self.disableAutoAirPlay() }
+            readyAt = Date()
+            Self.disableAutoAirPlay()
             layer.player.allowsExternalPlayback = true
             layer.player.usesExternalPlaybackWhileExternalScreenIsActive = true
             errorText = nil
@@ -333,7 +340,7 @@ final class PlayerModel: ObservableObject {
         default:
             break
         }
-        isPlaying = state.isPlaying
+        isPlaying = state.isPlaying || cast?.held == true
     }
 
     func finished(error: Error?) {
@@ -390,13 +397,14 @@ final class PlayerModel: ObservableObject {
         if controlsVisible, !isScrubbing, abs(currentTime - now) >= 0.2 { currentTime = now }
         let d = player.duration
         if d.isFinite, d > 0, abs(d - duration) > 0.5 { duration = d }
-        let playing = coordinator.state.isPlaying
+        // Waiting for the TV (TVCast) counts as playing.
+        let playing = coordinator.state.isPlaying || cast?.held == true
         if playing != isPlaying {
             isPlaying = playing
             updateNowPlaying(full: false)
         }
         updateIdleTimer()
-        checkPhoneSound()
+        askTVAboutDLNA()
         updateSkipSegment()
         updateUpNext()
         checkSleepTimer()
@@ -411,7 +419,11 @@ final class PlayerModel: ObservableObject {
 
     func togglePlay() {
         guard let layer = coordinator.playerLayer else { return }
-        if coordinator.state.isPlaying {
+        if let cast, cast.held {
+            cast.userPausedWhileHeld()
+            isPlaying = false
+            showControls(autoHide: false)
+        } else if coordinator.state.isPlaying {
             layer.pause()
             isPlaying = false
             showControls(autoHide: false)
@@ -423,7 +435,7 @@ final class PlayerModel: ObservableObject {
     }
 
     func beginHoldBoost() {
-        guard !holdBoost, coordinator.playerLayer != nil else { return }
+        guard !holdBoost, coordinator.playerLayer != nil, cast == nil else { return }
         holdBoost = true
         wasPausedBeforeHold = !coordinator.state.isPlaying
         coordinator.playbackRate = 2
@@ -450,6 +462,7 @@ final class PlayerModel: ObservableObject {
         now = target
         // Keep the current state: seeking while paused stays paused (like Infuse).
         coordinator.playerLayer?.seek(time: target, autoPlay: coordinator.state.isPlaying) { _ in }
+        cast?.userSeeked(to: target)
     }
 
     func skipForward() { skip(forward: true) }
@@ -793,15 +806,12 @@ final class PlayerModel: ObservableObject {
     /// The Mac receiving our AirPlay, when Fuad Mac Remote runs on it: then the volume buttons,
     /// the volume slider and the swipes control the Mac's volume and brightness.
     var remoteMac: String? {
-        // Sound on the phone: the volume buttons belong to the phone again.
-        airPlayActive && !phoneSoundActive ? MacRemote.shared.mac(named: airPlayDeviceName) : nil
+        airPlayActive ? MacRemote.shared.mac(named: airPlayDeviceName) : nil
     }
 
     var airPlayDeviceName: String {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         let local: [AVAudioSession.Port] = [.builtInSpeaker, .builtInReceiver, .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE]
-        // Sound on the phone: the audio route no longer names the TV.
-        if KSOptions.keepsAudioSession, let phoneSoundTV { return phoneSoundTV }
         let port = outputs.first { $0.portType == .airPlay } ?? outputs.first { !local.contains($0.portType) }
         return port?.portName ?? "AirPlay"
     }
@@ -1092,11 +1102,6 @@ final class PlayerModel: ObservableObject {
         saveProgress()
         guard let library else { return }
         cancelAirPlayCopy()
-        phoneTask?.cancel()
-        phoneTask = nil
-        phoneSoundBusy = false
-        phoneSound?.stop()
-        phoneSound = nil
         playbackURL = nil
         item = next
         usingHLS = false
@@ -1255,14 +1260,10 @@ final class PlayerModel: ObservableObject {
                 mode = canAirPlayVideo ? "file over Wi-Fi" : (Self.plainAirPlayItems.contains(item.id) ? "MP4 copy (no subtitles)" : "MP4 copy")
             } else if playbackURL != nil { mode = "MP4 copy (file)" } else { mode = airPlaySoundOnly ? "sound only" : "preparing…" }
             rows.append(("AirPlay", mode + " · \(airPlayDeviceName)"))
-            rows.append(("TV DLNA", tvReport ?? "asking…"))
-            if settings.airPlaySoundOnPhone || !phoneSoundLog.isEmpty {
-                let route = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName).joined(separator: ", ")
-                rows.append(("Phone sound", (phoneSound?.status ?? "off") + " · out: \(route)"))
-                let tv = (player as? KSAVPlayer)?.isExternalPlaybackActive == true
-                rows.append(("Phone method", phoneSoundLog.isEmpty ? "—" : phoneSoundLog + (tv ? " · TV picture on" : " · TV picture off")))
-            }
         }
+        if airPlayActive { rows.append(("TV DLNA", tvReport ?? "asking…")) }
+        if let cast { rows.append(("TV picture", cast.tv.name + " · " + cast.summary)) }
+        if !castLog.isEmpty { rows.append(("Phone sound", castLog)) }
         if let airPlayError { rows.append(("AirPlay error", airPlayError)) }
         return rows
     }
@@ -1272,6 +1273,7 @@ final class PlayerModel: ObservableObject {
     /// KSPlayer sets the "long-form video" route policy, which lets iOS switch to the last AirPlay TV
     /// on its own. Reset it so AirPlay only starts when the user picks a device.
     static func disableAutoAirPlay() {
+        guard !KSOptions.keepsAudioSession else { return }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, policy: .default)
     }
 
@@ -1303,8 +1305,6 @@ final class PlayerModel: ObservableObject {
 
     /// Called on audio route changes and when a video becomes ready.
     func checkAirPlayRoute() {
-        // With the sound on the phone the audio route says nothing about the TV (see checkPhoneSound).
-        if phoneSoundBusy || KSOptions.keepsAudioSession { return }
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         let airPlay = outputs.contains { $0.portType == .airPlay }
         // Screen Mirroring also routes the sound over AirPlay, but there the picture is already on the TV.
@@ -1377,6 +1377,212 @@ final class PlayerModel: ObservableObject {
         onExternalDisplay = false
     }
 
+    // MARK: - Picture on the TV, sound on the phone (TVCast)
+
+    private var cast: TVCast?
+    private var castStart: Task<Void, Never>?
+    private var readyAt = Date.distantPast
+    private var castLog = ""
+    /// The TV shows the picture and the phone plays the sound.
+    @Published private(set) var soundOnPhone = false
+    @Published private(set) var castConnecting = false
+
+    var castTVName: String { cast?.tv.name ?? "the TV" }
+    /// What the TV is doing, nil while everything runs.
+    var castStatus: String? {
+        if castConnecting { return "Connecting…" }
+        guard let status = cast?.status, !status.isEmpty else { return nil }
+        switch status {
+        case "allow it on the TV": return "If the TV asks, choose Allow"
+        case "loading on the TV": return "Loading on the TV…"
+        default: return "Matching picture and sound…"
+        }
+    }
+
+    /// Playback Stats: does this TV also take videos over DLNA? Asked once, only while the stats are open.
+    @Published private(set) var tvReport: String?
+    private var tvReportIP: String?
+    private func askTVAboutDLNA() {
+        guard showStats, airPlayActive, isReady, let ip = AirPlayServer.shared.receiverIP, ip != tvReportIP else { return }
+        tvReportIP = ip
+        tvReport = nil
+        Task.detached(priority: .utility) { [weak self] in
+            let report = DLNARenderer.report(ip: ip)
+            await MainActor.run { self?.tvReport = report }
+        }
+    }
+
+    /// AirPlay: where the sound comes from. "Phone" swaps AirPlay for DLNA on the same TV.
+    func setSound(onPhone: Bool) {
+        guard onPhone != soundOnPhone, !castConnecting else { return }
+        if onPhone { startCast() } else { endCast(backToAirPlay: true) }
+    }
+
+    private func startCast() {
+        guard airPlayActive else { return }
+        guard let ip = AirPlayServer.shared.receiverIP else {
+            showToast("Wait until the picture is on the TV, then try again")
+            return
+        }
+        castConnecting = true
+        castStart = Task { @MainActor [weak self] in
+            let tv = await Task.detached(priority: .userInitiated) { DLNARenderer.find(ip: ip) }.value
+            guard let self, !Task.isCancelled else { return }
+            guard let tv else {
+                self.castConnecting = false
+                self.castLog = "this TV has no DLNA player"
+                self.showToast("This TV can't play without AirPlay, so the sound stays there")
+                return
+            }
+            if self.speed != 1 { self.speed = 1 }
+            LocalSound.enter()
+            // AirPlay ends, the phone's own player continues at the same position.
+            func wait(_ seconds: Double, for condition: () -> Bool) async -> Bool {
+                let end = Date().addingTimeInterval(seconds)
+                while Date() < end, !Task.isCancelled {
+                    if condition() { return true }
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+                return condition()
+            }
+            let local = await wait(5) {
+                !AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+            }
+            guard !Task.isCancelled else { return }
+            self.checkAirPlayRoute()
+            let ready = local ? await wait(12) { self.isReady && self.resumeAt == nil && self.player is KSMEPlayer && !self.airPlayActive } : false
+            guard !Task.isCancelled else { return }
+            self.castConnecting = false
+            guard ready else {
+                self.castLog = local ? "the phone's player didn't start" : "the sound stayed on the TV"
+                LocalSound.leave()
+                self.checkAirPlayRoute()
+                self.showToast("The sound couldn't be moved to the iPhone")
+                return
+            }
+            let cast = TVCast(tv: tv, phone: self.castPhone()) { [weak self] reason in self?.castEnded(reason) }
+            self.cast = cast
+            self.soundOnPhone = true
+            self.castLog = ""
+            cast.start()
+            self.showToast("Picture on \(tv.name), sound on the iPhone")
+        }
+    }
+
+    private func castPhone() -> TVCast.Phone {
+        TVCast.Phone(
+            wanted: { [weak self] in
+                // Subtitles are chosen about 1.5 s after a video opens: wait for them.
+                guard let self, self.isReady, self.resumeAt == nil, self.player is KSMEPlayer,
+                      Date().timeIntervalSince(self.readyAt) > 2 else { return nil }
+                let selected = self.coordinator.subtitleModel.selectedSubtitleInfo?.subtitleID ?? ""
+                return TVCast.Wanted(video: self.item.url, subtitle: selected.isEmpty ? "" : "\(selected)@\(self.subtitleDelayMs)",
+                                     title: self.item.displayTitle, duration: self.duration)
+            },
+            isReady: { [weak self] in self?.isReady == true },
+            isPlaying: { [weak self] in self?.coordinator.state.isPlaying == true },
+            time: { [weak self] in
+                let t = self?.player?.currentPlaybackTime ?? 0
+                return t.isFinite ? t : self?.now ?? 0
+            },
+            play: { [weak self] in self?.coordinator.playerLayer?.play() },
+            pause: { [weak self] in self?.coordinator.playerLayer?.pause() },
+            seek: { [weak self] time in await self?.castSeek(to: time) },
+            rate: { [weak self] rate in self?.coordinator.playbackRate = rate },
+            delay: { [weak self] in Double(self?.settings.phoneSoundDelayMs ?? 0) / 1000 },
+            soundOnly: { [weak self] in self?.dropPicture() },
+            srt: { [weak self] in await self?.castSubtitle() },
+            changed: { [weak self] in
+                guard let self else { return }
+                self.isBuffering = self.cast?.held == true
+                self.objectWillChange.send()
+            }
+        )
+    }
+
+    /// The TV shows the picture: don't read and decode it here too.
+    private func dropPicture() {
+        guard let me = player as? KSMEPlayer, let smooth = options as? SmoothOptions, !smooth.videoSuspended,
+              me.tracks(mediaType: .audio).isEmpty == false,
+              var track = me.tracks(mediaType: .video).first(where: { $0.isEnabled }) else { return }
+        smooth.videoSuspended = true
+        track.isEnabled = false
+        accurateSeek(to: me.currentPlaybackTime)
+    }
+
+    private func castSeek(to time: Double) async {
+        guard let layer = coordinator.playerLayer else { return }
+        let options = options
+        options.isAccurateSeek = true
+        var done = false
+        layer.seek(time: time, autoPlay: false) { _ in done = true }
+        for _ in 0 ..< 80 where !done { try? await Task.sleep(nanoseconds: 30_000_000) }
+        options.isAccurateSeek = false
+        now = time
+    }
+
+    private func castSubtitle() async -> Data? {
+        let delay = Double(subtitleDelayMs) / 1000, video = item.url
+        let info = coordinator.subtitleModel.selectedSubtitleInfo
+        if let ready = info as? CueSubtitle { return SRT.data(ready.cues, delay: delay) }
+        var stream: Int32?
+        var file = video
+        if let track = info as? MediaPlayerTrack { stream = Int32(track.trackID) } else if let url = info as? URLSubtitleInfo { file = url.downloadURL } else { return nil }
+        let source = file, wanted = stream
+        let cues = await Task.detached(priority: .userInitiated) { () -> [SubtitleCue] in
+            if let wanted { return SubtitleCache.shared.cues(for: source, stream: wanted, timeout: 20) ?? [] }
+            return (try? SubtitleExtractor.extract(from: source, stream: nil)) ?? []
+        }.value
+        if cues.isEmpty {
+            showToast("This subtitle can't be shown on the TV")
+            return nil
+        }
+        return SRT.data(cues, delay: delay)
+    }
+
+    private func castEnded(_ reason: TVCast.End) {
+        cast = nil
+        soundOnPhone = false
+        if case .closing = reason { return }
+        isBuffering = false
+        resumeVideo()
+        switch reason {
+        case .closing: break
+        case .user: castLog = ""
+        case .stoppedOnTV:
+            castLog = "stopped on the TV"
+            showToast("Stopped on the TV: continuing on the iPhone")
+        case .lost:
+            castLog = "the TV stopped answering"
+            showToast("The TV stopped answering: continuing on the iPhone")
+        case let .refused(why):
+            castLog = "TV: \(why)"
+            showToast("The TV didn't start the video: \(why)")
+            LocalSound.leave() // back to AirPlay, sound on the TV
+        }
+    }
+
+    /// Back to normal: the TV stops and is unmuted. iOS then usually returns to the AirPlay TV by itself.
+    private func endCast(backToAirPlay: Bool) {
+        castStart?.cancel()
+        castStart = nil
+        castConnecting = false
+        cast?.stop(closing: !backToAirPlay)
+        LocalSound.leave()
+        guard backToAirPlay else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard let self else { return }
+            self.checkAirPlayRoute()
+            if !self.airPlayActive, self.cast == nil { self.showToast("Choose the TV again with the AirPlay button") }
+        }
+    }
+
+    /// The AirPlay list is about to open: iOS must be allowed to use AirPlay again.
+    func airPlayListOpens() {
+        if cast == nil, !castConnecting { LocalSound.leave() }
+    }
+
     var canAirPlayVideo: Bool { ["mp4", "m4v", "mov"].contains(item.url.pathExtension.lowercased()) }
 
     private func wirelessRouteChanged(_ active: Bool) {
@@ -1388,8 +1594,6 @@ final class PlayerModel: ObservableObject {
         } else {
             airPlaySoundOnly = false
             usingHLS = false
-            stopPhoneSound()
-            phoneSoundBlocked = false
             cancelAirPlayCopy()
             if usingAVPlayer || playbackURL != nil {
                 playbackURL = nil
@@ -1419,10 +1623,7 @@ final class PlayerModel: ObservableObject {
     private func startAirPlay() {
         let source = item.url
         settings.lastAirPlay = Date()
-        let onPhone = wantsPhoneSound
-        if !onPhone { stopPhoneSound() }
-        // MP4 files go as they are, unless their sound has to stay here (then as a stream, like MKV).
-        if canAirPlayVideo, !onPhone {
+        if canAirPlayVideo {
             Task { @MainActor [weak self] in
                 let served = await AirPlayServer.shared.url(for: source)
                 guard let self, self.airPlayActive, self.item.url == source else { return }
@@ -1444,8 +1645,7 @@ final class PlayerModel: ObservableObject {
         let audio = currentAudioTrack.map { Int32($0.trackID) }
         let subtitleOn = coordinator.subtitleModel.selectedSubtitleInfo != nil
         // Dolby goes to TVs as it is (no converting on the phone); the Mac's AirPlay receiver plays no AC3.
-        // (Sound on the phone: iOS plays AC3 / E-AC3 itself.)
-        let dolby = onPhone || settings.airPlayDolby && !airPlayDeviceName.localizedCaseInsensitiveContains("mac") && remoteMac == nil
+        let dolby = settings.airPlayDolby && !airPlayDeviceName.localizedCaseInsensitiveContains("mac") && remoteMac == nil
         Task.detached(priority: .userInitiated) { [weak self] in
             let session = try? HLSSession.prepared(source: source, preferredAudio: audio, dolby: dolby)
             // Start at once: subtitles are usually ready (prepared while playing / at launch); if not,
@@ -1458,8 +1658,7 @@ final class PlayerModel: ObservableObject {
                 guard let self, self.airPlayActive, self.item.url == source else { return }
                 guard let url else {
                     Self.hlsUnsupportedItems.insert(id)
-                    if onPhone { self.showToast("This file can't keep its sound on the iPhone.") }
-                    if onPhone { self.startAirPlay() } else { self.startAirPlayCopy() }
+                    self.startAirPlayCopy()
                     return
                 }
                 self.usingHLS = true
@@ -1469,239 +1668,11 @@ final class PlayerModel: ObservableObject {
                 self.hlsBase = base
                 self.hlsSubtitles = subtitles
                 self.hlsSubtitle = self.hlsSubtitleIndex(for: self.airPlaySubtitle)
-                self.playbackURL = self.hlsURL(base)
+                self.playbackURL = base.appendingPathComponent(HLSSession.masterName(subtitle: self.hlsSubtitle))
                 self.switchEngine(to: KSAVPlayer.self)
-                if self.wantsPhoneSound {
-                    self.startPhoneSound(base)
-                } else {
-                    self.showToast("AirPlay: picture and sound on \(self.airPlayDeviceName)")
-                }
+                self.showToast("AirPlay: picture and sound on \(self.airPlayDeviceName)")
             }
         }
-    }
-
-    // MARK: - AirPlay picture on the TV, sound on the phone
-
-    private var phoneSound: PhoneSound?
-    private var phoneTask: Task<Void, Never>?
-    /// Looking for an audio session that keeps the sound here: route changes are ours, not the user's.
-    private var phoneSoundBusy = false
-    /// It didn't work this time: the sound goes to the TV until the user picks the phone again.
-    private var phoneSoundBlocked = false
-    private var phoneSoundLog = ""
-    private var phoneSoundTV: String?
-    private var phoneTVLost: Date?
-    @Published private(set) var phoneSoundActive = false
-
-    private var wantsPhoneSound: Bool {
-        settings.airPlaySoundOnPhone && !phoneSoundBlocked && !Self.hlsUnsupportedItems.contains(item.id)
-    }
-
-    /// The stream for the TV: with sound, or without when the phone plays it.
-    private func hlsURL(_ base: URL) -> URL {
-        let video = wantsPhoneSound && hlsSession?.hasAudio == true
-        return base.appendingPathComponent(HLSSession.masterName(subtitle: hlsSubtitle, part: video ? .video : .all))
-    }
-
-    /// Playback Stats: does this TV also take videos over DLNA? Asked once, only while the stats are open.
-    @Published private(set) var tvReport: String?
-    private var tvReportIP: String?
-    private func askTVAboutDLNA() {
-        guard showStats, airPlayActive, isReady, let ip = AirPlayServer.shared.receiverIP, ip != tvReportIP else { return }
-        tvReportIP = ip
-        tvReport = nil
-        Task.detached(priority: .utility) { [weak self] in
-            let report = TVProbe.report(ip: ip)
-            await MainActor.run { self?.tvReport = report }
-        }
-    }
-
-    private var tvShowsPicture: Bool { (player as? KSAVPlayer)?.isExternalPlaybackActive == true }
-    private var soundIsOnAirPlay: Bool {
-        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
-    }
-
-    /// Where the sound comes from during AirPlay; can be changed while it plays.
-    func setAirPlaySound(onPhone: Bool) {
-        guard onPhone != settings.airPlaySoundOnPhone || phoneSoundBlocked else { return }
-        settings.airPlaySoundOnPhone = onPhone
-        phoneSoundBlocked = false
-        objectWillChange.send()
-        guard airPlayActive else {
-            showToast(onPhone ? "AirPlay: sound stays on the iPhone" : "AirPlay: sound goes to the TV")
-            return
-        }
-        restartAirPlayStream()
-    }
-
-    func setPhoneSoundMethod(_ method: Int) {
-        settings.phoneSoundMethod = method
-        objectWillChange.send()
-        guard airPlayActive, settings.airPlaySoundOnPhone else { return }
-        phoneSoundBlocked = false
-        restartAirPlayStream()
-    }
-
-    /// Reloads what the TV plays for the current sound choice, at the same position.
-    private func restartAirPlayStream() {
-        let wasOnPhone = KSOptions.keepsAudioSession
-        stopPhoneSound(checkRoute: false)
-        // Coming back from the phone, iOS needs a moment to put the sound on the TV again.
-        phoneSoundBusy = true
-        phoneTask = Task { @MainActor [weak self] in
-            if wasOnPhone { try? await Task.sleep(nanoseconds: 1_500_000_000) }
-            guard let self, !Task.isCancelled else { return }
-            self.phoneSoundBusy = false
-            self.checkAirPlayRoute()
-            guard self.airPlayActive else {
-                self.showToast("iOS ended AirPlay. Choose the TV again.")
-                return
-            }
-            if self.usingHLS, let base = self.hlsBase {
-                self.playbackURL = self.hlsURL(base)
-                self.switchEngine(to: KSAVPlayer.self)
-                if self.wantsPhoneSound {
-                    self.startPhoneSound(base)
-                } else {
-                    self.showToast("Sound on \(self.airPlayDeviceName)")
-                }
-            } else {
-                self.startAirPlay()
-            }
-        }
-    }
-
-    private func stopPhoneSound(checkRoute: Bool = false) {
-        phoneTask?.cancel()
-        phoneTask = nil
-        phoneSoundBusy = false
-        phoneSound?.stop()
-        phoneSound = nil
-        phoneTVLost = nil
-        if phoneSoundActive { phoneSoundActive = false }
-        PhoneSoundMethod.restore()
-        if checkRoute { checkAirPlayRoute() }
-    }
-
-    private func startPhoneSound(_ base: URL) {
-        guard hlsSession?.hasAudio == true else { return }
-        phoneTask?.cancel()
-        phoneSound?.stop()
-        let sound = PhoneSound()
-        sound.video = { [weak self] in
-            guard let self, self.isReady, self.resumeAt == nil, let av = self.player as? KSAVPlayer,
-                  av.playbackState != .seeking else { return nil }
-            let t = av.player.currentTime().seconds
-            guard t.isFinite else { return nil }
-            return PhoneSound.Video(time: t, rate: av.player.timeControlStatus == .paused ? 0 : av.player.rate)
-        }
-        sound.delay = { [weak self] in Double(self?.settings.phoneSoundDelayMs ?? 0) / 1000 }
-        sound.load(base.appendingPathComponent(HLSSession.masterName(subtitle: nil, part: .audio)))
-        phoneSound = sound
-        if !KSOptions.keepsAudioSession { phoneSoundTV = airPlayDeviceName }
-        phoneSoundBusy = true
-        phoneTask = Task { @MainActor [weak self] in await self?.movePhoneSound(sound) }
-    }
-
-    /// Waits for the picture on the TV, then moves the sound to the phone with the first method after
-    /// which the TV keeps its picture.
-    private func movePhoneSound(_ sound: PhoneSound) async {
-        func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
-        func waitForTV(_ seconds: Double) async -> Bool {
-            let end = Date().addingTimeInterval(seconds)
-            while Date() < end, !Task.isCancelled {
-                if isReady, tvShowsPicture { return true }
-                await pause(0.25)
-            }
-            return false
-        }
-        func done(_ text: String) {
-            phoneSoundLog = text
-            phoneSoundBusy = false
-            phoneTVLost = nil
-            phoneSoundActive = true
-            sound.start()
-            showToast("Picture on the TV, sound on the iPhone")
-        }
-        phoneSoundLog = "waiting for the TV"
-        guard await waitForTV(20) else {
-            if Task.isCancelled { return }
-            return phoneSoundFailed("the TV didn't start")
-        }
-        await pause(1)
-        if Task.isCancelled { return }
-        // Next episode: the session is already set.
-        if KSOptions.keepsAudioSession { return done(phoneSoundLog.isEmpty ? "kept" : "kept from before") }
-        if !soundIsOnAirPlay { return done("iOS left it on the phone") }
-
-        let chosen = PhoneSoundMethod(rawValue: settings.phoneSoundMethod)
-        var results: [String] = []
-        for method in chosen.map({ [$0] }) ?? PhoneSoundMethod.automatic {
-            phoneSoundLog = (results + ["trying \(method.rawValue + 1)"]).joined(separator: " · ")
-            do { try method.apply() } catch {
-                results.append("\(method.rawValue + 1): error \((error as NSError).code)")
-                PhoneSoundMethod.restore()
-                continue
-            }
-            // Watch for 4 s: does the TV keep the picture, and did the sound leave it?
-            var lost = 0
-            for _ in 0 ..< 16 {
-                await pause(0.25)
-                if Task.isCancelled { return }
-                lost = tvShowsPicture ? 0 : lost + 1
-                if lost >= 8 { break }
-            }
-            if lost == 0, !soundIsOnAirPlay || method == .unchanged {
-                return done("\(method.rawValue + 1): works")
-            }
-            results.append("\(method.rawValue + 1): " + (lost > 0 ? "TV picture lost" : "sound stayed on the TV"))
-            PhoneSoundMethod.restore()
-            guard await waitForTV(5) else {
-                if Task.isCancelled { return }
-                results.append("AirPlay ended")
-                break
-            }
-            await pause(1)
-            if Task.isCancelled { return }
-        }
-        phoneSoundFailed(results.joined(separator: " · "))
-    }
-
-    /// The sound goes back to the TV (or AirPlay is over, when iOS ended it).
-    private func phoneSoundFailed(_ reason: String) {
-        phoneTask = nil
-        stopPhoneSound()
-        phoneSoundLog = reason
-        phoneSoundBlocked = true
-        // Don't repeat the whole search (and its flicker) at every AirPlay start.
-        settings.airPlaySoundOnPhone = false
-        checkAirPlayRoute()
-        if airPlayActive, usingHLS, let base = hlsBase {
-            playbackURL = hlsURL(base)
-            switchEngine(to: KSAVPlayer.self)
-            showToast("iOS didn't keep the sound on the iPhone")
-        } else {
-            showToast("iOS ended AirPlay while moving the sound")
-        }
-    }
-
-    /// While the sound is on the phone the audio route can't tell that AirPlay ended (the user picked
-    /// "iPhone", TV off): then the TV player's picture is back here for a few seconds.
-    private func checkPhoneSound() {
-        askTVAboutDLNA()
-        guard phoneSoundActive, !phoneSoundBusy else { return }
-        guard isReady, player is KSAVPlayer, !tvShowsPicture else {
-            phoneTVLost = nil
-            return
-        }
-        guard let since = phoneTVLost else {
-            phoneTVLost = Date()
-            return
-        }
-        guard Date().timeIntervalSince(since) > 3 else { return }
-        stopPhoneSound(checkRoute: true)
-        // iOS may put the sound back on the TV a moment later; then AirPlay simply continues.
-        if airPlayActive { startAirPlay() }
     }
 
     /// MKV → MP4 (stream copy) so AVPlayer can send picture and sound to the TV.
@@ -1873,7 +1844,7 @@ final class PlayerModel: ObservableObject {
             trackRevision += 1
             guard index != hlsSubtitle else { return }
             hlsSubtitle = index
-            playbackURL = hlsURL(base)
+            playbackURL = base.appendingPathComponent(HLSSession.masterName(subtitle: index))
             switchEngine(to: KSAVPlayer.self)
             return
         }
@@ -1914,19 +1885,6 @@ final class PlayerModel: ObservableObject {
     private func retryAirPlayIfRefused(_ error: Error?) -> Bool {
         guard airPlayActive, playbackURL != nil, player is KSAVPlayer else { return false }
         airPlayError = Self.describe(error, item: (player as? KSAVPlayer)?.player.currentItem)
-        if usingHLS, wantsPhoneSound, let base = hlsBase {
-            // Maybe it only refused a stream without sound: once more with it.
-            stopPhoneSound()
-            phoneSoundBlocked = true
-            phoneSoundLog = "the TV refused a picture without sound"
-            settings.airPlaySoundOnPhone = false
-            if resumeAt == nil, now > 1 { resumeAt = now }
-            resumePlaying = true
-            playbackURL = hlsURL(base)
-            switchEngine(to: KSAVPlayer.self)
-            showToast("The TV needs the sound too: playing it there")
-            return true
-        }
         if usingHLS {
             // The stream didn't work on this receiver: fall back to the MP4 copy (with subtitles first).
             usingHLS = false
@@ -2133,7 +2091,7 @@ final class PlayerModel: ObservableObject {
     func close() {
         backgroundWork?.cancel()
         prepareWork?.cancel()
-        stopPhoneSound()
+        endCast(backToAirPlay: false)
         hlsSession?.releasePieces()
         MacRemote.shared.stopBrowsing()
         lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }

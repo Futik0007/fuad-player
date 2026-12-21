@@ -12,6 +12,37 @@ final class AirPlayServer: @unchecked Sendable {
     private var listener: NWListener?
     private var port: UInt16 = 0
     private var files: [String: URL] = [:] // "/<token>.mp4" → file
+    /// Files given to a TV over DLNA (TVCast): their type, and the subtitle that goes with them.
+    private var casts: [String: (type: String, captions: String?)] = [:]
+    private var texts: [String: Data] = [:]
+
+    /// Addresses for the file itself (and its subtitle as .srt): the TV reads and plays it alone.
+    func castURL(for file: URL, mkvType: String, srt: Data?) async -> (video: URL, type: String, size: Int64, captions: URL?)? {
+        guard let ip = Self.wifiAddress(), let port = await start() else { return nil }
+        let ext = file.pathExtension.lowercased()
+        let type: String
+        switch ext {
+        case "mkv": type = mkvType
+        case "mov": type = "video/quicktime"
+        case "avi": type = "video/x-msvideo"
+        case "ts", "m2ts", "mts": type = "video/vnd.dlna.mpeg-tts"
+        case "webm": type = "video/webm"
+        case "wmv": type = "video/x-ms-wmv"
+        default: type = "video/mp4"
+        }
+        let token = UUID().uuidString.lowercased(), base = "http://\(ip):\(port)"
+        let path = "/\(token).\(ext.isEmpty ? "mp4" : ext)", srtPath = "/\(token).srt"
+        let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int64 ?? 0
+        let captions = srt == nil ? nil : URL(string: base + srtPath)
+        queue.sync {
+            files = [path: file]
+            casts = [path: (type, captions?.absoluteString)]
+            texts = srt.map { [srtPath: $0] } ?? [:]
+        }
+        guard let video = URL(string: base + path) else { return nil }
+        return (video, type, size, captions)
+    }
+
     private var lastReceiver: String?
     /// The TV's address on the Wi-Fi, once it has asked for something.
     var receiverIP: String? { queue.sync { lastReceiver } }
@@ -42,6 +73,8 @@ final class AirPlayServer: @unchecked Sendable {
             self.port = 0
             self.files = [:]
             self.sessions = [:]
+            self.casts = [:]
+            self.texts = [:]
         }
     }
 
@@ -127,6 +160,9 @@ final class AirPlayServer: @unchecked Sendable {
             }
             return
         }
+        if let text = texts[path] {
+            return sendData(text, type: "text/srt; charset=utf-8", method: method, rangeLine: rangeLine, on: connection)
+        }
         guard let file = files[path],
               let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int64, size > 0,
               let handle = try? FileHandle(forReadingFrom: file)
@@ -154,7 +190,12 @@ final class AirPlayServer: @unchecked Sendable {
         }
         let length = end - start + 1
         var header = "HTTP/1.1 \(partial ? "206 Partial Content" : "200 OK")\r\n"
-        header += "Content-Type: \(file.pathExtension.lowercased() == "mov" ? "video/quicktime" : "video/mp4")\r\n"
+        let cast = casts[path]
+        header += "Content-Type: \(cast?.type ?? (file.pathExtension.lowercased() == "mov" ? "video/quicktime" : "video/mp4"))\r\n"
+        if let cast {
+            header += "transferMode.dlna.org: Streaming\r\ncontentFeatures.dlna.org: \(DLNARenderer.features)\r\n"
+            if let captions = cast.captions { header += "CaptionInfo.sec: \(captions)\r\n" }
+        }
         header += "Accept-Ranges: bytes\r\nContent-Length: \(length)\r\nConnection: close\r\n"
         if partial { header += "Content-Range: bytes \(start)-\(end)/\(size)\r\n" }
         header += "\r\n"

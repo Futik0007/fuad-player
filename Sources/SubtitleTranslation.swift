@@ -26,8 +26,10 @@ final class CueSubtitle: SubtitleInfo {
     var delay: TimeInterval = 0
     var isEnabled = false
     private let parts: [SubtitlePart]
+    let cues: [SubtitleCue]
 
     init(id: String, name: String, cues: [SubtitleCue]) {
+        self.cues = cues
         subtitleID = id
         self.name = name
         parts = cues.sorted { $0.start < $1.start }.map { SubtitlePart($0.start, $0.end, $0.text) }

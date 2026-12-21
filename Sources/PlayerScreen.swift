@@ -50,7 +50,7 @@ struct PlayerScreen: View {
                 }
                 .foregroundStyle(.white.opacity(0.7))
                 .allowsHitTesting(false)
-            } else if model.showsAirPlayScreen {
+            } else if model.showsAirPlayScreen || model.soundOnPhone || model.castConnecting {
                 // AirPlay video: picture and subtitles are on the TV / Mac. Like Infuse, the phone shows
                 // the show's artwork (dimmed) and where it is playing.
                 GeometryReader { geo in
@@ -65,7 +65,12 @@ struct PlayerScreen: View {
                         }
                         VStack(spacing: 10) {
                             Image(systemName: "airplayvideo").font(.system(size: 44, weight: .light))
-                            Text("Playing on \(model.airPlayDeviceName)").font(.headline)
+                            if model.soundOnPhone || model.castConnecting {
+                                Text("Picture on \(model.castTVName) · sound here").font(.headline)
+                                Text(model.castStatus ?? " ").font(.subheadline)
+                            } else {
+                                Text("Playing on \(model.airPlayDeviceName)").font(.headline)
+                            }
                         }
                         .foregroundStyle(.white.opacity(0.75))
                     }
@@ -563,10 +568,10 @@ private struct PlayerControls: View {
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.3), radius: 4)
                 Spacer(minLength: 12)
-                if model.airPlayActive { soundPlaceMenu }
+                if model.airPlayActive || model.soundOnPhone { soundPlaceMenu }
                 GlassGroup {
                     IconButton(icon: "gearshape.fill") { togglePanel(.quickMenu) }
-                    AirPlayButton().frame(width: 44, height: 40)
+                    AirPlayButton(willOpen: { model.airPlayListOpens() }).frame(width: 44, height: 40)
                     if model.playlist.count > 1 {
                         IconButton(icon: "list.and.film") { togglePanel(.episodes) }
                     }
@@ -580,12 +585,12 @@ private struct PlayerControls: View {
     /// AirPlay: where the sound comes from.
     private var soundPlaceMenu: some View {
         Menu {
-            Picker("Sound", selection: Binding(get: { model.settings.airPlaySoundOnPhone }, set: { model.setAirPlaySound(onPhone: $0) })) {
+            Picker("Sound", selection: Binding(get: { model.soundOnPhone }, set: { model.setSound(onPhone: $0) })) {
                 Label("Sound on the TV", systemImage: "tv").tag(false)
                 Label("Sound on iPhone / AirPods", systemImage: "iphone").tag(true)
             }
         } label: {
-            Label(model.settings.airPlaySoundOnPhone ? "iPhone" : "TV", systemImage: "speaker.wave.2.fill")
+            Label(model.soundOnPhone ? "iPhone" : "TV", systemImage: "speaker.wave.2.fill")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 12)
@@ -976,15 +981,26 @@ struct ThinSlider: View {
 }
 
 struct AirPlayButton: UIViewRepresentable {
-    func makeUIView(context _: Context) -> AVRoutePickerView {
+    var willOpen: () -> Void = {}
+
+    final class Coordinator: NSObject, AVRoutePickerViewDelegate {
+        var willOpen: () -> Void = {}
+        func routePickerViewWillBeginPresentingRoutes(_: AVRoutePickerView) { willOpen() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
+        context.coordinator.willOpen = willOpen
+        view.delegate = context.coordinator
         view.tintColor = .white
         view.activeTintColor = .systemOrange
         view.prioritizesVideoDevices = true
         return view
     }
 
-    func updateUIView(_: AVRoutePickerView, context _: Context) {}
+    func updateUIView(_: AVRoutePickerView, context: Context) { context.coordinator.willOpen = willOpen }
 }
 
 // MARK: - HUD

@@ -36,12 +36,8 @@ final class AppSettings: ObservableObject {
     @Published var autoPiP: Bool { didSet { save(autoPiP, "autoPiP.v2") } }
     /// AirPlay to a TV: send Dolby (AC3/E-AC3) as it is instead of converting it to stereo AAC on the phone.
     @Published var airPlayDolby: Bool { didSet { save(airPlayDolby, "airPlayDolby") } }
-    /// AirPlay picture on the TV, sound from the iPhone (speaker, AirPods …). See PhoneSound.
-    @Published var airPlaySoundOnPhone: Bool { didSet { save(airPlaySoundOnPhone, "airPlaySoundOnPhone") } }
-    /// Milliseconds the phone's sound is moved (+ = later); TVs show the picture with their own delay.
+    /// Picture on the TV, sound on the phone: milliseconds the sound comes later (TVs differ).
     @Published var phoneSoundDelayMs: Int { didSet { save(phoneSoundDelayMs, "phoneSoundDelayMs") } }
-    /// PhoneSoundMethod to use, -1 = find one that works.
-    @Published var phoneSoundMethod: Int { didSet { save(phoneSoundMethod, "phoneSoundMethod") } }
     /// Last AirPlay use: AirPlay is prepared ahead only for people who use it.
     var lastAirPlay: Date? {
         get { UserDefaults.standard.object(forKey: "lastAirPlay") as? Date }
@@ -107,9 +103,7 @@ final class AppSettings: ObservableObject {
         // 2.18: off by default (new key so the old "on" value is not carried over).
         autoPiP = d.object(forKey: "autoPiP.v2") as? Bool ?? false
         airPlayDolby = d.object(forKey: "airPlayDolby") as? Bool ?? true
-        airPlaySoundOnPhone = d.object(forKey: "airPlaySoundOnPhone") as? Bool ?? false
         phoneSoundDelayMs = d.object(forKey: "phoneSoundDelayMs") as? Int ?? 0
-        phoneSoundMethod = d.object(forKey: "phoneSoundMethod") as? Int ?? -1
         landscapeLock = d.object(forKey: "landscapeLock") as? Bool ?? true
         defaultSpeed = d.object(forKey: "defaultSpeed") as? Double ?? 1.0
         // Default (like asked): skip automatically after a short countdown, the button can be tapped earlier.
