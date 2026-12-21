@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.43** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.44** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -216,6 +216,12 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - Sadece 1× hız. Bitince TV durur, sesi geri açılır, `LocalSound.leave()` → iOS genelde AirPlay'e kendisi döner. AirPlay listesi açılınca da oturum geri verilir (`airPlayListOpens`).
 - Uygulama zorla kapatılırsa TV sessiz kalabilir (kumandadan ses aç).
 - **Telefonda/TV'de henüz denenmedi.** Playback Stats: "TV picture" (durum, TV saati ±ms, gap) ve "Phone sound" (neden bitti).
+
+## 6x. 2.44 (22 Aralık) — sesi AirPlay'den ayırma
+- Kullanıcı (2.43): iPhone seçince projektör bir an "sadece ses" ekranını gösterip normale dönüyor. Tahmin (günlük görülmedi): görüntü bitiyor ama ses yolu AirPlay hoparlörü olarak kalıyor.
+- `LocalSound.enter()` artık önce oynatma durdurulup sırayla deniyor, her adımda ses yolunu kontrol ediyor: a) oturumu kapat + playAndRecord, b) hoparlörü zorla, b2) zorlamayı kaldır (AirPods için), b3) yine zorla, c) multiRoute, d) videoRecording modu + hoparlör. Sonuç Playback Stats "Phone sound" satırında (`a→AirPlay b→Speaker …`).
+- Yayın sırasında iOS sesi yeniden AirPlay'e alırsa en çok 3 kez geri alınır.
+- Telefonda henüz denenmedi. Hepsi AirPlay'de kalırsa sonraki seçenek: AirPlay'e hiç bağlanmadan doğrudan DLNA ile başlatmak (TV'nin IP'si kayıtlı).
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
