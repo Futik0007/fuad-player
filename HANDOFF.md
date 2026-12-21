@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.41** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.42** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -200,6 +200,12 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - Arayüz: AirPlay sırasında sağ altta "TV / iPhone" menüsü; dişli → Audio: AirPlay Sound, iPhone Sound Delay (50 ms), iPhone Sound Method. Playback Stats: "Phone sound", "Phone method" satırları (hangi yöntem neden olmadı).
 - **Sonuç (kullanıcı, 22 Aralık 01:21, Freestyle 2, 2.41):** 1, 2 ve 3 üçü de "TV picture lost" → ses yolu AirPlay'den ayrılınca iOS TV görüntüsünü de kesiyor; ses TV'ye geri döndü (geri dönüş çalışıyor). 4 (elle) henüz denenmedi. Eksik: ayar açık kaldığı için her AirPlay'de denemeler tekrarlanır; hepsi başarısız olunca `airPlaySoundOnPhone` kapatılmalı.
 - iOS izin vermezse B planı: Samsung'a AirPlay yerine DLNA (TV dosyayı kendisi oynatır, sesi kısılır); iOS ses yolu hiç karışmaz, eşitleme daha kaba.
+
+## 6v. 2.42 (22 Aralık) — TV'ye DLNA sorusu
+- Amaç: "ses iPhone'da" için B planı (DLNA) Freestyle 2'de mümkün mü? `Sources/TVProbe.swift` sadece okur: SSDP M-SEARCH (yalnız TV'nin IP'sine), `:9197/dmr` cihaz tanımı, `GetProtocolInfo`, `:8001/api/v2/` model adı. TV'nin IP'si AirPlayServer'a gelen bağlantıdan (`receiverIP`).
+- Playback Stats → "TV DLNA" satırı: "DLNA yes :port/yol · mkv+mp4…" → DLNA yolu yazılabilir; "DLNA no answer" → bu TV'de olmaz. Sadece istatistik açıkken, TV başına bir kez sorulur.
+- "Ses iPhone'da" denemeleri başarısız olunca ayar kendiliğinden TV'ye döner (her AirPlay'de gidip gelme olmaz).
+- Not: Claude'un Mac'teki kabuğu ev ağına çıkamıyor (proxy 403); ağ testleri uygulamanın içinden yapılmalı.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
