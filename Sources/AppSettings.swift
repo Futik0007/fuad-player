@@ -38,6 +38,17 @@ final class AppSettings: ObservableObject {
     @Published var airPlayDolby: Bool { didSet { save(airPlayDolby, "airPlayDolby") } }
     /// Picture on the TV, sound on the phone: milliseconds the sound comes later (TVs differ).
     @Published var phoneSoundDelayMs: Int { didSet { save(phoneSoundDelayMs, "phoneSoundDelayMs") } }
+    /// The last TV that also plays without AirPlay (DLNA): its address and name.
+    var castTV: (ip: String, name: String)? {
+        get {
+            guard let ip = UserDefaults.standard.string(forKey: "castTV.ip") else { return nil }
+            return (ip, UserDefaults.standard.string(forKey: "castTV.name") ?? "TV")
+        }
+        set {
+            UserDefaults.standard.set(newValue?.ip, forKey: "castTV.ip")
+            UserDefaults.standard.set(newValue?.name, forKey: "castTV.name")
+        }
+    }
     /// Last AirPlay use: AirPlay is prepared ahead only for people who use it.
     var lastAirPlay: Date? {
         get { UserDefaults.standard.object(forKey: "lastAirPlay") as? Date }

@@ -60,9 +60,8 @@ struct DLNARenderer: Sendable {
     }
 
     /// For Playback Stats.
-    static func report(ip: String) -> String {
-        guard let tv = find(ip: ip) else { return "DLNA no answer" }
-        return [tv.model, "DLNA yes \(tv.place)", tv.formats.joined(separator: "+")].compactMap { $0 }.joined(separator: " · ")
+    var report: String {
+        [model, "DLNA yes \(place)", formats.joined(separator: "+")].compactMap { $0 }.joined(separator: " · ")
     }
 
     // MARK: - Playing

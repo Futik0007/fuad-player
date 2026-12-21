@@ -568,10 +568,10 @@ private struct PlayerControls: View {
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.3), radius: 4)
                 Spacer(minLength: 12)
-                if model.airPlayActive || model.soundOnPhone { soundPlaceMenu }
+                if model.airPlayActive || model.soundOnPhone || model.castChoice != nil { soundPlaceMenu }
                 GlassGroup {
                     IconButton(icon: "gearshape.fill") { togglePanel(.quickMenu) }
-                    AirPlayButton(willOpen: { model.airPlayListOpens() }).frame(width: 44, height: 40)
+                    AirPlayButton(didClose: { model.airPlayListClosed() }).frame(width: 44, height: 40)
                     if model.playlist.count > 1 {
                         IconButton(icon: "list.and.film") { togglePanel(.episodes) }
                     }
@@ -582,20 +582,32 @@ private struct PlayerControls: View {
         }
     }
 
-    /// AirPlay: where the sound comes from.
+    /// TV: where the picture and the sound go.
     private var soundPlaceMenu: some View {
         Menu {
-            Picker("Sound", selection: Binding(get: { model.soundOnPhone }, set: { model.setSound(onPhone: $0) })) {
-                Label("Sound on the TV", systemImage: "tv").tag(false)
-                Label("Sound on iPhone / AirPods", systemImage: "iphone").tag(true)
+            if model.soundOnPhone {
+                Section("Picture on \(model.castTVName), sound here") {
+                    Button { model.putSoundOnTV() } label: { Label("Sound on the TV too (AirPlay)", systemImage: "tv") }
+                    Button { model.stopCast() } label: { Label("Everything back on the iPhone", systemImage: "iphone") }
+                }
+            } else if let tv = model.castChoice {
+                Button { model.putSoundOnPhone() } label: { Label("Picture on \(tv), sound here", systemImage: "tv") }
+            } else {
+                Button {} label: { Label("Sound on the TV", systemImage: "checkmark") }
+                Button { model.putSoundOnPhone() } label: { Label("Sound on iPhone / AirPods", systemImage: "iphone") }
             }
         } label: {
-            Label(model.soundOnPhone ? "iPhone" : "TV", systemImage: "speaker.wave.2.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .frame(height: 40)
-                .glassCapsule()
+            Group {
+                if model.castChoice != nil {
+                    Image(systemName: "tv").font(.system(size: 16, weight: .semibold))
+                } else {
+                    Label(model.soundOnPhone ? "iPhone" : "TV", systemImage: "speaker.wave.2.fill").font(.caption.weight(.semibold))
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            .glassCapsule()
         }
     }
 
@@ -981,26 +993,43 @@ struct ThinSlider: View {
 }
 
 struct AirPlayButton: UIViewRepresentable {
-    var willOpen: () -> Void = {}
+    var didClose: () -> Void = {}
+
+    /// The one on screen.
+    private static weak var current: AVRoutePickerView?
+
+    /// Opens Apple's list as if the button was tapped (there is no official call for it).
+    static func open() -> Bool {
+        func button(in view: UIView) -> UIButton? {
+            for sub in view.subviews {
+                if let found = (sub as? UIButton) ?? button(in: sub) { return found }
+            }
+            return nil
+        }
+        guard let view = current, view.window != nil, let found = button(in: view) else { return false }
+        found.sendActions(for: .touchUpInside)
+        return true
+    }
 
     final class Coordinator: NSObject, AVRoutePickerViewDelegate {
-        var willOpen: () -> Void = {}
-        func routePickerViewWillBeginPresentingRoutes(_: AVRoutePickerView) { willOpen() }
+        var didClose: () -> Void = {}
+        func routePickerViewDidEndPresentingRoutes(_: AVRoutePickerView) { didClose() }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
-        context.coordinator.willOpen = willOpen
+        context.coordinator.didClose = didClose
         view.delegate = context.coordinator
+        Self.current = view
         view.tintColor = .white
         view.activeTintColor = .systemOrange
         view.prioritizesVideoDevices = true
         return view
     }
 
-    func updateUIView(_: AVRoutePickerView, context: Context) { context.coordinator.willOpen = willOpen }
+    func updateUIView(_: AVRoutePickerView, context: Context) { context.coordinator.didClose = didClose }
 }
 
 // MARK: - HUD
