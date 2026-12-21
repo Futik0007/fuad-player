@@ -1311,7 +1311,8 @@ final class PlayerModel: ObservableObject {
         let airPlay = outputs.contains { $0.portType == .airPlay }
         if cast != nil {
             // iOS put the sound back on the TV: take it away again (a few times at most).
-            guard airPlay else { return }
+            guard airPlay, !castReclaiming else { return }
+            castReclaiming = true
             castReclaims += 1
             castLog += " · back on AirPlay \(castReclaims)×"
             if castReclaims > 3 {
@@ -1320,6 +1321,7 @@ final class PlayerModel: ObservableObject {
                 Task { @MainActor [weak self] in
                     let moved = await LocalSound.enter()
                     guard let self else { return }
+                    self.castReclaiming = false
                     self.castLog += " " + moved.log
                     if !moved.ok, self.cast != nil { self.endCast(backToAirPlay: true) }
                 }
@@ -1403,6 +1405,7 @@ final class PlayerModel: ObservableObject {
     private var readyAt = Date.distantPast
     private var castLog = ""
     private var castReclaims = 0
+    private var castReclaiming = false
     /// The TV shows the picture and the phone plays the sound.
     @Published private(set) var soundOnPhone = false
     @Published private(set) var castConnecting = false
@@ -1475,7 +1478,7 @@ final class PlayerModel: ObservableObject {
             // AirPlay is over: the phone's own player continues at the same position.
             self.wirelessRouteChanged(false)
             let end = Date().addingTimeInterval(12)
-            func ready() -> Bool { self.isReady && self.resumeAt == nil && self.player is KSMEPlayer }
+            @MainActor func ready() -> Bool { self.isReady && self.resumeAt == nil && self.player is KSMEPlayer }
             while !ready(), Date() < end, !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
             guard !Task.isCancelled else { return }
             guard ready() else {
@@ -1492,6 +1495,7 @@ final class PlayerModel: ObservableObject {
             self.soundOnPhone = true
             self.castConnecting = false
             self.castReclaims = 0
+            self.castReclaiming = false
             cast.start()
             self.showToast("Picture on \(tv.name), sound on the iPhone")
         }
