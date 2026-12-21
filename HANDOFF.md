@@ -1,6 +1,6 @@
 # Fuad Player — Devir Notu (Handoff)
 
-Tarih: 19 Aralık 2026 · Son sürüm: **2.44** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
+Tarih: 19 Aralık 2026 · Son sürüm: **2.45** · Dil: kullanıcıyla her zaman **Türkçe** konuş.
 
 ## 1. Proje nedir
 - Infuse kalitesinde, ücretsiz iOS video oynatıcı. KSPlayer 2.3.4 (FFmpeg) üzerine SwiftUI.
@@ -222,6 +222,14 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - `LocalSound.enter()` artık önce oynatma durdurulup sırayla deniyor, her adımda ses yolunu kontrol ediyor: a) oturumu kapat + playAndRecord, b) hoparlörü zorla, b2) zorlamayı kaldır (AirPods için), b3) yine zorla, c) multiRoute, d) videoRecording modu + hoparlör. Sonuç Playback Stats "Phone sound" satırında (`a→AirPlay b→Speaker …`).
 - Yayın sırasında iOS sesi yeniden AirPlay'e alırsa en çok 3 kez geri alınır.
 - Telefonda henüz denenmedi. Hepsi AirPlay'de kalırsa sonraki seçenek: AirPlay'e hiç bağlanmadan doğrudan DLNA ile başlatmak (TV'nin IP'si kayıtlı).
+
+## 6y. 2.45 (22 Aralık) — AirPlay'den çıkışı kullanıcı yapıyor
+- 2.44 sonucu (Playback Stats): `a→AirPlay b→AirPlay c→AirPlay d→AirPlay`. **Uygulama sesi AirPlay'den alamıyor**, hangi oturum ayarı olursa olsun. `LocalSound` silindi; bu yolu tekrar deneme.
+- Yeni akış: "TV" menüsü → "Sound on iPhone / AirPods" → Apple'ın AirPlay listesi kendiliğinden açılır (`AirPlayButton.open()`, AVRoutePickerView içindeki düğme) → kullanıcı iPhone/AirPods seçer → ses yolu telefona gelince `checkAirPlayRoute` `castPending`'i görüp `beginCast` yapar (DLNA).
+- AirPlay'siz başlatma: DLNA'lı TV bir kez görülünce `AppSettings.castTV` (IP + ad) saklanır; oynatıcıda "tv" simgesi → "Picture on …, sound here". IP değişirse bir kez AirPlay yapmak yeniden öğretir.
+- Moddayken menü: "Sound on the TV too (AirPlay)" listeyi açar; TV seçilince mod biter, AirPlay devralır. "Everything back on the iPhone" TV'yi durdurur.
+- Moddayken `KSOptions.keepsAudioSession = true` (KSPlayer'ın long-form ayarı sesi son TV'ye kaçırmasın).
+- DLNA oynatma kısmı (TVCast) hâlâ TV'de hiç denenmedi; 2.43/2.44'te oraya gelinemedi.
 
 ## 7. Mac servisi — iPhone bağlantısı (repoda: `iphone-link/`, ayrıntı `iphone-link/README.md`)
 - `link.sh` + `com.fuad.iphonelink.plist` (LaunchDaemon, 60 sn'de bir). Kurulum/güncelleme Terminal'de tek satır: `curl -fsSL https://raw.githubusercontent.com/Futik0007/fuad-player/main/iphone-link/install.sh | bash` (şifreyi kullanıcı girer). `uninstall.sh`, `geri-getir.sh` aynı şekilde.
