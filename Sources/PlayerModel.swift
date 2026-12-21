@@ -1305,8 +1305,27 @@ final class PlayerModel: ObservableObject {
 
     /// Called on audio route changes and when a video becomes ready.
     func checkAirPlayRoute() {
+        // The sound is being moved to the phone: the route changes on purpose.
+        if castConnecting { return }
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         let airPlay = outputs.contains { $0.portType == .airPlay }
+        if cast != nil {
+            // iOS put the sound back on the TV: take it away again (a few times at most).
+            guard airPlay else { return }
+            castReclaims += 1
+            castLog += " · back on AirPlay \(castReclaims)×"
+            if castReclaims > 3 {
+                endCast(backToAirPlay: true)
+            } else {
+                Task { @MainActor [weak self] in
+                    let moved = await LocalSound.enter()
+                    guard let self else { return }
+                    self.castLog += " " + moved.log
+                    if !moved.ok, self.cast != nil { self.endCast(backToAirPlay: true) }
+                }
+            }
+            return
+        }
         // Screen Mirroring also routes the sound over AirPlay, but there the picture is already on the TV.
         wirelessRouteChanged(airPlay && !ExternalDisplay.shared.isConnected)
     }
@@ -1383,6 +1402,7 @@ final class PlayerModel: ObservableObject {
     private var castStart: Task<Void, Never>?
     private var readyAt = Date.distantPast
     private var castLog = ""
+    private var castReclaims = 0
     /// The TV shows the picture and the phone plays the sound.
     @Published private(set) var soundOnPhone = false
     @Published private(set) var castConnecting = false
@@ -1435,35 +1455,43 @@ final class PlayerModel: ObservableObject {
                 return
             }
             if self.speed != 1 { self.speed = 1 }
-            LocalSound.enter()
-            // AirPlay ends, the phone's own player continues at the same position.
-            func wait(_ seconds: Double, for condition: () -> Bool) async -> Bool {
-                let end = Date().addingTimeInterval(seconds)
-                while Date() < end, !Task.isCancelled {
-                    if condition() { return true }
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                }
-                return condition()
-            }
-            let local = await wait(5) {
-                !AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
-            }
+            let wasPlaying = self.coordinator.state.isPlaying
+            // Silence first: iOS holds on to the TV while something plays there.
+            self.coordinator.playerLayer?.pause()
+            (self.player as? KSAVPlayer)?.allowsExternalPlayback = false
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            let moved = await LocalSound.enter()
             guard !Task.isCancelled else { return }
-            self.checkAirPlayRoute()
-            let ready = local ? await wait(12) { self.isReady && self.resumeAt == nil && self.player is KSMEPlayer && !self.airPlayActive } : false
+            self.castLog = moved.log
+            guard moved.ok else {
+                self.castConnecting = false
+                LocalSound.leave()
+                (self.player as? KSAVPlayer)?.allowsExternalPlayback = true
+                if wasPlaying { self.coordinator.playerLayer?.play() }
+                self.checkAirPlayRoute()
+                self.showToast("iOS kept the sound on the TV")
+                return
+            }
+            // AirPlay is over: the phone's own player continues at the same position.
+            self.wirelessRouteChanged(false)
+            let end = Date().addingTimeInterval(12)
+            func ready() -> Bool { self.isReady && self.resumeAt == nil && self.player is KSMEPlayer }
+            while !ready(), Date() < end, !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
             guard !Task.isCancelled else { return }
-            self.castConnecting = false
-            guard ready else {
-                self.castLog = local ? "the phone's player didn't start" : "the sound stayed on the TV"
+            guard ready() else {
+                self.castConnecting = false
+                self.castLog = moved.log + " · the phone's player didn't start"
                 LocalSound.leave()
                 self.checkAirPlayRoute()
                 self.showToast("The sound couldn't be moved to the iPhone")
                 return
             }
+            if wasPlaying { self.coordinator.playerLayer?.play() }
             let cast = TVCast(tv: tv, phone: self.castPhone()) { [weak self] reason in self?.castEnded(reason) }
             self.cast = cast
             self.soundOnPhone = true
-            self.castLog = ""
+            self.castConnecting = false
+            self.castReclaims = 0
             cast.start()
             self.showToast("Picture on \(tv.name), sound on the iPhone")
         }
@@ -1548,15 +1576,15 @@ final class PlayerModel: ObservableObject {
         resumeVideo()
         switch reason {
         case .closing: break
-        case .user: castLog = ""
+        case .user: break
         case .stoppedOnTV:
-            castLog = "stopped on the TV"
+            castLog += " · stopped on the TV"
             showToast("Stopped on the TV: continuing on the iPhone")
         case .lost:
-            castLog = "the TV stopped answering"
+            castLog += " · the TV stopped answering"
             showToast("The TV stopped answering: continuing on the iPhone")
         case let .refused(why):
-            castLog = "TV: \(why)"
+            castLog += " · TV: \(why)"
             showToast("The TV didn't start the video: \(why)")
             LocalSound.leave() // back to AirPlay, sound on the TV
         }
