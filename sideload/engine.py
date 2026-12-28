@@ -7,6 +7,8 @@
   engine.py test              unsigned dry run for CI: download, re-sign ad hoc, verify
 
 Never asks for or stores a password and never revokes a certificate: Xcode does the signing in.
+Apps can belong to different Apple IDs: an app that AltStore installed keeps the team in its bundle id, so it can be
+replaced in place. Both accounts have to be signed in to Xcode.
 State for the menu bar app: ~/Library/Application Support/Fuad Sign/state.json
 """
 import datetime as dt
@@ -196,16 +198,16 @@ def tail(text, n=160):
 
 
 # ---------- signing ----------
-def certificate():
-    """SHA-1 of a valid certificate of the team in the keychain. None is created here on purpose."""
+def certificate(team):
+    """SHA-1 of a valid certificate of the team in the keychain, or None."""
     ids = re.findall(r"\)\s+([0-9A-F]{40})\s+\"(?:Apple Development|iPhone Developer)", run("security", "find-identity", "-v", "-p", "codesigning").stdout)
     pem = run("security", "find-certificate", "-a", "-Z", "-p").stdout
     for m in re.finditer(r"SHA-1 hash: ([0-9A-F]{40}).*?(-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----)", pem, re.S):
         if m.group(1) in ids:
             subject = subprocess.run(["openssl", "x509", "-noout", "-subject"], input=m.group(2), capture_output=True, text=True).stdout
-            if TEAM in subject:
+            if team in subject:
                 return m.group(1)
-    raise Stop("No valid Apple Development certificate for your team on this Mac.", "signin")
+    return None
 
 
 def read_profile(path):
@@ -215,12 +217,12 @@ def read_profile(path):
     return plistlib.loads(raw[a:b + 8]) if a >= 0 and b > 0 else {}
 
 
-def cached_profiles(bundle):
+def cached_profiles(bundle, team):
     out = []
     for folder in ("~/Library/Developer/Xcode/UserData/Provisioning Profiles", "~/Library/MobileDevice/Provisioning Profiles"):
         for p in glob.glob(os.path.join(os.path.expanduser(folder), "*.mobileprovision")):
             try:
-                if read_profile(p).get("Entitlements", {}).get("application-identifier") == f"{TEAM}.{bundle}":
+                if read_profile(p).get("Entitlements", {}).get("application-identifier") == f"{team}.{bundle}":
                     out.append(p)
             except Exception:
                 pass
@@ -248,7 +250,9 @@ SCHEME = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
-def explain(text):
+def explain(text, second=False):
+    if second and re.search(r"No Account for Team|No Accounts|no account", text, re.I):
+        return Stop("Add the Apple ID that AltStore uses to Xcode too: Xcode → Settings → Accounts → +.", "signin")
     if re.search(r"Unable to log in|login details|No Account|session has expired|No accounts", text, re.I):
         return Stop("Xcode needs you to sign in again: Xcode → Settings → Accounts.", "signin")
     if re.search(r"maximum App ID limit|maximum number of App IDs", text, re.I):
@@ -262,7 +266,7 @@ def explain(text):
     return Stop("Xcode: " + (" ".join(errors)[:400] or text.strip()[-300:]))
 
 
-def make_profile(work, bundle, groups, udid, test=False):
+def make_profile(work, bundle, groups, udid, team, test=False):
     """Builds an empty app with this bundle id so that Xcode fetches a fresh 7-day profile.
     → (profile path, entitlements path, certificate sha1, expiry)"""
     d = os.path.join(work, "stub-" + bundle)
@@ -293,15 +297,15 @@ def make_profile(work, bundle, groups, udid, test=False):
     # Xcode reuses a cached profile until it runs out; put ours aside so that it asks Apple for a new one.
     aside = os.path.join(d, "aside")
     os.makedirs(aside)
-    moved = [(p, os.path.join(aside, f"{i}.mobileprovision")) for i, p in enumerate(cached_profiles(bundle))]
+    moved = [(p, os.path.join(aside, f"{i}.mobileprovision")) for i, p in enumerate(cached_profiles(bundle, team))]
     for src, dst in moved:
         shutil.move(src, dst)
-    sign = ("-allowProvisioningUpdates", f"DEVELOPMENT_TEAM={TEAM}")
+    sign = ("-allowProvisioningUpdates", f"DEVELOPMENT_TEAM={team}")
     prof = stub + "/embedded.mobileprovision"
     # The plain way also works with a locked phone on Wi-Fi; naming the phone registers it with the account.
     r = build("-destination", "generic/platform=iOS", *sign)
     ok = r.returncode == 0 and os.path.exists(prof) and udid in read_profile(prof).get("ProvisionedDevices", [])
-    if not ok and explain(r.stdout).kind == "other":
+    if not ok and explain(r.stdout, team != TEAM).kind == "other":
         r = build("-destination", f"id={udid}", "-destination-timeout", "90", "-allowProvisioningDeviceRegistration", *sign)
         ok = r.returncode == 0 and os.path.exists(prof)
     if not ok:
@@ -309,7 +313,7 @@ def make_profile(work, bundle, groups, udid, test=False):
             if not os.path.exists(src):
                 shutil.move(dst, src)
         log(r.stdout[-3000:])
-        raise explain(r.stdout)
+        raise explain(r.stdout, team != TEAM)
     ent = os.path.join(d, "ent.plist")
     run("codesign", "-d", "--entitlements", ent, "--xml", stub)
     run("codesign", "-d", "--extract-certificates=" + d + "/cert", stub)
@@ -352,7 +356,7 @@ def sign_nested(sha, root):
         sign_code(sha, p)
 
 
-def prepare(app, ipa, bundle, udid, work, test=False):
+def prepare(app, ipa, bundle, udid, work, team, test=False):
     """Unpacks the ipa and signs it as `bundle`. → (path of the .app, version, expiry)"""
     run("ditto", "-xk", ipa, work + "/ipa")
     path = glob.glob(work + "/ipa/Payload/*.app")
@@ -364,7 +368,7 @@ def prepare(app, ipa, bundle, udid, work, test=False):
     original = info["CFBundleIdentifier"]
     exts = glob.glob(path + "/PlugIns/*.appex") if app.get("extensions") else []
     # Read the groups before anything is signed again. AltStore appends the team to them; do the same, so data stays.
-    groups = {x: [g + "." + TEAM for g in entitlement_groups(x)] if app.get("altstore") else [] for x in [path, *exts]}
+    groups = {x: [g + "." + team for g in entitlement_groups(x)] if app.get("altstore") else [] for x in [path, *exts]}
     for junk in ("_CodeSignature", "SC_Info", "Watch", "embedded.mobileprovision", "Extensions", *([] if exts else ["PlugIns"])):
         p = os.path.join(path, junk)
         shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.path.exists(p) and os.remove(p)
@@ -382,7 +386,7 @@ def prepare(app, ipa, bundle, udid, work, test=False):
             if groups[x]:
                 p["ALTAppGroups"] = groups[x]
         edit_plist(x + "/Info.plist", change)
-        prof, ent, sha, until = make_profile(work, new, groups[x], udid, test)
+        prof, ent, sha, until = make_profile(work, new, groups[x], udid, team, test)
         expiry = min(expiry, until)
         shutil.rmtree(x + "/_CodeSignature", ignore_errors=True)
         if prof:
@@ -395,27 +399,27 @@ def prepare(app, ipa, bundle, udid, work, test=False):
     return path, info.get("CFBundleShortVersionString", ""), expiry
 
 
-def target_bundle(app, on_phone):
-    """Which bundle id to sign as. An app that AltStore installed is replaced in place, so its data stays."""
+def target(app, on_phone):
+    """→ (bundle id, team). An app that AltStore installed is replaced in place, with the same Apple ID, so its data stays."""
     base = app["bundle"]
     if not app.get("altstore"):
-        return base
-    mine = f"{base}.{TEAM}"
-    others = [b for b in on_phone if (b == base or b.startswith(base + ".")) and b != mine]
-    if mine not in on_phone and others:
-        raise Stop(f"{app['name']} on the iPhone was signed with another Apple ID ({others[0]}), so it cannot be replaced without losing its data.", "other")
-    return mine
+        return base, TEAM
+    teams = [m.group(1) for b in on_phone if (m := re.fullmatch(re.escape(base) + r"\.([A-Z0-9]{10})", b))]
+    team = TEAM if TEAM in teams or not teams else teams[0]
+    return f"{base}.{team}", team
 
 
 def refresh(app, rel, dev, on_phone):
     ident, udid, _ = dev
     status("working", f"Downloading {app['name']}…")
     ipa = download(app, rel)
-    bundle = target_bundle(app, on_phone)
+    bundle, team = target(app, on_phone)
+    if team == TEAM and not certificate(team):
+        raise Stop("No valid Apple Development certificate on this Mac. Sign in again: Xcode → Settings → Accounts.", "signin")
     work = tempfile.mkdtemp(prefix="fuadsign.")
     try:
         status("working", f"Signing {app['name']}…")
-        path, version, expiry = prepare(app, ipa, bundle, udid, work)
+        path, version, expiry = prepare(app, ipa, bundle, udid, work, team)
         status("working", f"Installing {app['name']}…")
         r = run("xcrun", "devicectl", "device", "install", "app", "--device", ident, path, check=False)
         if r.returncode:
@@ -451,7 +455,7 @@ def cycle(force=()):
                     continue
         left = (s.get("expires", 0) - now) / 86400
         due = forced or left <= DUE_DAYS or s.get("key") != rel["key"]
-        waiting = not forced and s.get("error_kind") not in (None, "device") and now - (s.get("error_at") or 0) < RETRY_AFTER
+        waiting = not forced and s.get("error_kind") not in (None, "device") and now - (s.get("error_at") or 0) < (3000 if s.get("error_kind") == "signin" else RETRY_AFTER)
         if due and not waiting:
             todo.append((app, rel))
     if not todo:
@@ -461,9 +465,8 @@ def cycle(force=()):
     if not dev:
         status("waiting", "Waiting for the iPhone (same Wi-Fi or cable)", device=None)
         return
-    status("working", "Checking the certificate…", device=dev[2])
+    status("working", "Reading the iPhone…", device=dev[2])
     try:
-        certificate()
         on_phone = installed(dev[0])
     except Stop as e:
         log(e)
@@ -478,11 +481,10 @@ def cycle(force=()):
             note(app["id"], error_kind=None)
         except Exception as e:
             kind = getattr(e, "kind", "other")
-            last = (kind, str(e))
+            if not last or last[0] != "signin":
+                last = (kind, str(e))
             log(app["name"], "error:", e)
             note(app["id"], error=str(e), error_kind=kind, error_at=time.time())
-            if kind == "signin":
-                break
     if last:
         status({"signin": "signin", "device": "waiting"}.get(last[0], "error"), last[1])
     else:
@@ -506,9 +508,10 @@ def test():
     for app in DEFAULT_APPS:
         rel = latest(app)
         ipa = download(app, rel)
-        bundle = target_bundle(app, {f"{app['bundle']}.{TEAM}": "1"})
+        bundle, team = target(app, {"com.futik0007.fuadplayer.ABCDE12345": "1", "com.futik0007.fuadplayer.ABCDE12345.slovowidget": "1"})
+        assert team == ("ABCDE12345" if app.get("altstore") else TEAM)
         work = tempfile.mkdtemp(prefix="fuadsign.")
-        path, version, _ = prepare(app, ipa, bundle, "UDID", work, test=True)
+        path, version, _ = prepare(app, ipa, bundle, "UDID", work, team, test=True)
         print(app["name"], rel["label"], version, os.path.getsize(ipa) >> 20, "MB")
         for x in [path, *glob.glob(path + "/PlugIns/*.appex")]:
             with open(x + "/Info.plist", "rb") as f:
@@ -517,11 +520,8 @@ def test():
             assert p["CFBundleIdentifier"].startswith(bundle)
             assert (p.get("ALTAppGroups") or []) == entitlement_groups(x)
         shutil.rmtree(work)
-    try:
-        target_bundle(DEFAULT_APPS[1], {"com.futik0007.fuadplayer.OTHERTEAM1": "1"})
-        raise SystemExit("an app of another team must not be replaced")
-    except Stop as e:
-        print("   ok:", e)
+    assert target(DEFAULT_APPS[1], {}) == (f"com.futik0007.fuadplayer.{TEAM}", TEAM)
+    assert "AltStore" in str(explain("error: No Account for Team 'ABCDE12345'.", True))
     assert explain("x: error: Unable to log in with account 'a'.").kind == "signin"
     print("TEST OK")
 
