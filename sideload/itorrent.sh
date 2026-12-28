@@ -10,6 +10,7 @@ REPO="XITRIX/iTorrent"
 BUNDLE_ID="com.futik0007.itorrent"
 TEAM="${TEAM:-4PY5QY799Y}"
 TEST="${TEST:-}"
+UDID=""
 
 say()  { printf '\n\033[1m▸ %s\033[0m\n' "$*"; }
 die()  { printf '\n\033[31m✗ %s\033[0m\n' "$1"; shift; for l in "$@"; do printf '  %s\n' "$l"; done; exit 1; }
@@ -45,12 +46,12 @@ def rank(d):
     c = d.get("connectionProperties", {})
     return (c.get("tunnelState") == "connected", c.get("transportType") == "wired", c.get("transportType") is not None)
 ds.sort(key=rank, reverse=True)
-if ds and rank(ds[0])[2]: print(ds[0]["identifier"], ds[0].get("deviceProperties", {}).get("name", "iPhone"), sep="\t")
+if ds and rank(ds[0])[2]: print(ds[0]["identifier"], ds[0].get("hardwareProperties", {}).get("udid") or "-", ds[0].get("deviceProperties", {}).get("name", "iPhone"), sep="\t")
 PY
 )
   [ -n "$DEVICE" ] || die "iPhone bulunamadı." "Telefonu kabloyla bağla, kilidini aç, 'Trust / Güven' de ve yeniden çalıştır."
-  echo "  ${DEVICE#*$'\t'}"
-  DEVICE=${DEVICE%%$'\t'*}
+  IFS=$'\t' read -r DEVICE UDID NAME <<< "$DEVICE"
+  echo "  $NAME"
 fi
 
 say "3/5 iTorrent'in son sürümü indiriliyor"
@@ -95,19 +96,28 @@ A0000000000000000000000B = {isa = XCConfigurationList; buildConfigurations = (A0
 A0000000000000000000000C = {isa = PBXProject; attributes = {LastUpgradeCheck = 2600;}; buildConfigurationList = A0000000000000000000000B; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A00000000000000000000004; productRefGroup = A00000000000000000000005; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000007);};
 }; rootObject = A0000000000000000000000C; }
 PBX
-SIGN=(-allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM")
-[ -z "$TEST" ] || SIGN=(CODE_SIGNING_ALLOWED=NO)
-if ! xcodebuild -project "$W/stub/Stub.xcodeproj" -target Stub -configuration Release -sdk iphoneos \
-     SYMROOT="$W/stub/out" OBJROOT="$W/stub/obj" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" "${SIGN[@]}" build > "$W/build.log" 2>&1; then
-  grep -E "error:" "$W/build.log" | sort -u | head -8 || tail -15 "$W/build.log"
+mkdir -p "$W/stub/Stub.xcodeproj/xcshareddata/xcschemes"
+cat > "$W/stub/Stub.xcodeproj/xcshareddata/xcschemes/Stub.xcscheme" <<'SCH'
+<?xml version="1.0" encoding="UTF-8"?>
+<Scheme LastUpgradeVersion="2600" version="1.7"><BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A00000000000000000000007" BuildableName="Stub.app" BlueprintName="Stub" ReferencedContainer="container:Stub.xcodeproj"/></BuildActionEntry></BuildActionEntries></BuildAction><LaunchAction buildConfiguration="Release"/></Scheme>
+SCH
+# Telefon hedef gösterilirse Xcode onu hesaba kendisi kaydeder (ücretsiz hesapta kayıt zamanla düşüyor).
+SIGN=(-destination "id=${UDID:-}" -destination-timeout 90 -allowProvisioningUpdates -allowProvisioningDeviceRegistration DEVELOPMENT_TEAM="$TEAM")
+[ -z "$TEST" ] || SIGN=(-destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO)
+if ! xcodebuild -project "$W/stub/Stub.xcodeproj" -scheme Stub -configuration Release -derivedDataPath "$W/stub/dd" \
+     PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" "${SIGN[@]}" build > "$W/build.log" 2>&1; then
+  sed "s#$W/##g" "$W/build.log" | grep -E "error:|Unable to find|platform:iOS,.*(error|$UDID)|not installed" | sort -u | head -10 || tail -15 "$W/build.log"
+  xcodebuild -version | tr '\n' ' '; echo
   die "Xcode imza dosyasını alamadı." "Bu ekranın görüntüsünü Claude'a gönder."
 fi
-STUB="$W/stub/out/Release-iphoneos/Stub.app"
+STUB="$W/stub/dd/Build/Products/Release-iphoneos/Stub.app"
+[ -d "$STUB" ] || die "Xcode deneme uygulamasını üretmedi." "Bu ekranın görüntüsünü Claude'a gönder."
 
 # Eklentiler ayrı uygulama kimliği ister; kotayı harcamamak için kilit ekranı göstergesini çıkarıyoruz.
 rm -rf "$APP/PlugIns" "$APP/Extensions" "$APP/Watch" "$APP/_CodeSignature" "$APP/SC_Info" "$APP/embedded.mobileprovision"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP/Info.plist"
 if [ -z "$TEST" ]; then
+  [ -f "$STUB/embedded.mobileprovision" ] || die "Xcode izin dosyası üretmedi."
   cp "$STUB/embedded.mobileprovision" "$APP/"
   codesign -d --entitlements "$W/ent.plist" --xml "$STUB" 2>/dev/null
   (cd "$W" && codesign -d --extract-certificates=cert "$STUB" 2>/dev/null)
