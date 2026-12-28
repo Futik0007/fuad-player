@@ -5,6 +5,7 @@ import UIKit
 /// Checks GitHub for a newer build and hands the new .ipa to AltStore.
 /// CI publishes FuadPlayer.ipa and version.json to the "latest" release of the
 /// (public) repo; AltStore downloads and installs it through AltServer, keeping all app data.
+/// Installed by Fuad Sign (sideload/), the Mac brings updates by itself and this only tells what is coming.
 @MainActor
 final class Updater: ObservableObject {
     struct RemoteVersion: Decodable {
@@ -26,6 +27,7 @@ final class Updater: ObservableObject {
     static let ipaURL = "https://github.com/\(repo)/releases/latest/download/FuadPlayer.ipa"
 
     @Published private(set) var state: State = .idle
+    static let managedByFuadSign = Bundle.main.object(forInfoDictionaryKey: "FSKeychainGroup") != nil
     private var lastCheck = Date.distantPast
 
     var currentVersion: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?" }
@@ -86,16 +88,22 @@ struct UpdateBanner: View {
                 Text("Version \(version) (build \(build)) is ready. You have \(updater.currentVersion) (build \(updater.currentBuild)). Your videos and progress are kept.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                Button {
-                    updater.installUpdate()
-                } label: {
-                    Text("Update").frame(maxWidth: .infinity)
+                if Updater.managedByFuadSign {
+                    Text("Fuad Sign on your Mac installs it by itself when this iPhone is on the same Wi-Fi. To get it right away, choose Fuad Player → Refresh Now in its menu.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Button {
+                        updater.installUpdate()
+                    } label: {
+                        Text("Update").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    Text("AltStore opens and installs it. Your Mac (AltServer) must be on the same Wi-Fi.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.orange)
-                Text("AltStore opens and installs it. Your Mac (AltServer) must be on the same Wi-Fi.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
             .padding(.vertical, 4)
         case .upToDate:

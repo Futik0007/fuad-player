@@ -30,6 +30,7 @@ TEAM = os.environ.get("TEAM", "4PY5QY799Y")
 HOME = os.environ.get("FUADSIGN_HOME") or os.path.expanduser("~/Library/Application Support/Fuad Sign")
 CONFIG, STATE, LOG, CACHE = (os.path.join(HOME, x) for x in ("config.json", "state.json", "log.txt", "cache"))
 DUE_DAYS = 3
+SHARED = "com.futik0007.shared"  # keychain group the app shares with its widget
 CHECK_EVERY = 6 * 3600   # GitHub release check
 RETRY_AFTER = 6 * 3600   # after Apple or signing said no
 DEFAULT_APPS = [
@@ -238,7 +239,7 @@ A00000000000000000000004 = {isa = PBXGroup; children = (A00000000000000000000002
 A00000000000000000000005 = {isa = PBXGroup; children = (A00000000000000000000003); name = Products; sourceTree = "<group>";};
 A00000000000000000000006 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001); runOnlyForDeploymentPostprocessing = 0;};
 A00000000000000000000007 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000009; buildPhases = (A00000000000000000000006); buildRules = (); dependencies = (); name = Stub; productName = Stub; productReference = A00000000000000000000003; productType = "com.apple.product-type.application";};
-A00000000000000000000008 = {isa = XCBuildConfiguration; name = Release; buildSettings = {PRODUCT_NAME = Stub; SDKROOT = iphoneos; GENERATE_INFOPLIST_FILE = YES; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 16.0; TARGETED_DEVICE_FAMILY = "1,2"; CODE_SIGN_STYLE = Automatic; CODE_SIGN_ENTITLEMENTS = Stub.entitlements; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1;};};
+A00000000000000000000008 = {isa = XCBuildConfiguration; name = Release; buildSettings = {PRODUCT_NAME = Stub; SDKROOT = iphoneos; GENERATE_INFOPLIST_FILE = YES; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 16.0; TARGETED_DEVICE_FAMILY = "1,2"; CODE_SIGN_STYLE = Automatic; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1;};};
 A00000000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000008); defaultConfigurationName = Release;};
 A0000000000000000000000A = {isa = XCBuildConfiguration; name = Release; buildSettings = {};};
 A0000000000000000000000B = {isa = XCConfigurationList; buildConfigurations = (A0000000000000000000000A); defaultConfigurationName = Release;};
@@ -266,10 +267,9 @@ def explain(text, second=False):
     return Stop("Xcode: " + (" ".join(errors)[:400] or text.strip()[-300:]))
 
 
-def make_profile(work, bundle, groups, udid, team, test=False):
+def make_profile(work, bundle, udid, team, test=False):
     """Builds an empty app with this bundle id so that Xcode fetches a fresh 7-day profile.
-    `groups` are the App Groups we would like; what counts is what Apple has on file for this App ID (AltStore put its own
-    names there, and the installed app keeps its data under them).
+    App Groups are left out: from the command line Apple's free accounts get an App Group capability without any group.
     → (profile path, entitlements dict, certificate sha1, expiry)"""
     d = os.path.join(work, "stub-" + bundle)
     proj = os.path.join(d, "Stub.xcodeproj")
@@ -278,11 +278,7 @@ def make_profile(work, bundle, groups, udid, team, test=False):
                        (d + "/Stub.swift", 'import SwiftUI\n@main struct StubApp: App { var body: some Scene { WindowGroup { Text("") } } }\n')):
         with open(path, "w") as f:
             f.write(text)
-    GROUPS = "com.apple.security.application-groups"
-
-    def build(*opts, want=()):
-        with open(d + "/Stub.entitlements", "wb") as f:
-            plistlib.dump({GROUPS: list(want)} if want else {}, f)
+    def build(*opts):
         shutil.rmtree(d + "/dd", ignore_errors=True)
         return run("xcodebuild", "-project", proj, "-scheme", "Stub", "-configuration", "Release", "-derivedDataPath", d + "/dd",
                    f"PRODUCT_BUNDLE_IDENTIFIER={bundle}", *opts, "build", check=False)
@@ -292,7 +288,7 @@ def make_profile(work, bundle, groups, udid, team, test=False):
         r = build("-destination", "generic/platform=iOS", "CODE_SIGNING_ALLOWED=NO")
         if r.returncode or not os.path.isdir(stub):
             raise explain(r.stdout)
-        return None, {"get-task-allow": True, **({GROUPS: groups} if groups else {})}, "-", time.time() + 7 * 86400
+        return None, {"get-task-allow": True}, "-", time.time() + 7 * 86400
 
     # Xcode reuses a cached profile until it runs out; put ours aside so that it asks Apple for a new one.
     aside = os.path.join(d, "aside")
@@ -303,34 +299,13 @@ def make_profile(work, bundle, groups, udid, team, test=False):
     sign = ("-allowProvisioningUpdates", f"DEVELOPMENT_TEAM={team}")
     prof = stub + "/embedded.mobileprovision"
 
-    def fetch_profile(want):
-        # The plain way also works with a locked phone on Wi-Fi; naming the phone registers it with the account.
-        r = build("-destination", "generic/platform=iOS", *sign, want=want)
-        ok = r.returncode == 0 and os.path.exists(prof) and udid in read_profile(prof).get("ProvisionedDevices", [])
-        if not ok and explain(r.stdout, team != TEAM).kind == "other":
-            log(bundle, "plain build:", str(explain(r.stdout))[:300] if r.returncode else "iPhone not in the profile")
-            r = build("-destination", f"id={udid}", "-destination-timeout", "90", "-allowProvisioningDeviceRegistration", *sign, want=want)
-            ok = r.returncode == 0 and os.path.exists(prof)
-        return ok, r
-
-    ok, r = fetch_profile(())
-    if ok and groups:
-        have = read_profile(prof).get("Entitlements", {})
-        on_file = have.get(GROUPS) or []
-        log(bundle, "App Groups on file:", on_file, "wanted:", groups)
-        if on_file and have.get("application-identifier") == f"{team}.{bundle}":
-            groups = groups if set(groups) <= set(on_file) else on_file
-        else:  # not set up yet: let Xcode register the group
-            for p in cached_profiles(bundle, team):
-                os.remove(p)
-            ok, r = fetch_profile(groups)
-            if not ok and "application-groups" in r.stdout:
-                time.sleep(20)  # Apple sometimes needs a moment after a group is created
-                ok, r = fetch_profile(groups)
-            if not ok and "application-groups" in r.stdout:
-                got = read_profile(p[0]).get("Entitlements", {}).get(GROUPS) if (p := cached_profiles(bundle, team)) else None
-                log(r.stdout[-3000:])
-                raise Stop(f"App Group problem. Apple has {on_file} then {got}, wanted {groups}, for …{bundle[-24:]}")
+    # The plain way also works with a locked phone on Wi-Fi; naming the phone registers it with the account.
+    r = build("-destination", "generic/platform=iOS", *sign)
+    ok = r.returncode == 0 and os.path.exists(prof) and udid in read_profile(prof).get("ProvisionedDevices", [])
+    if not ok and explain(r.stdout, team != TEAM).kind == "other":
+        log(bundle, "plain build:", str(explain(r.stdout))[:300] if r.returncode else "iPhone not in the profile")
+        r = build("-destination", f"id={udid}", "-destination-timeout", "90", "-allowProvisioningDeviceRegistration", *sign)
+        ok = r.returncode == 0 and os.path.exists(prof)
     if not ok:
         for src, dst in moved:
             if not os.path.exists(src):
@@ -340,8 +315,6 @@ def make_profile(work, bundle, groups, udid, team, test=False):
     run("codesign", "-d", "--entitlements", d + "/ent.plist", "--xml", stub)
     with open(d + "/ent.plist", "rb") as f:
         ent = plistlib.load(f)
-    if groups:
-        ent[GROUPS] = list(groups)
     run("codesign", "-d", "--extract-certificates=" + d + "/cert", stub)
     with open(d + "/cert0", "rb") as f:
         sha = hashlib.sha1(f.read()).hexdigest().upper()
@@ -349,13 +322,10 @@ def make_profile(work, bundle, groups, udid, team, test=False):
     return prof, ent, sha, expiry
 
 
-def entitlement_groups(path):
+def entitlements(path):
     r = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", path], capture_output=True)
     a = r.stdout.find(b"<?xml")
-    try:
-        return plistlib.loads(r.stdout[a:]).get("com.apple.security.application-groups", []) if a >= 0 else []
-    except Exception:
-        return []
+    return plistlib.loads(r.stdout[a:]) if a >= 0 else {}
 
 
 def edit_plist(path, change):
@@ -392,38 +362,30 @@ def prepare(app, ipa, bundle, udid, work, team, test=False):
     with open(path + "/Info.plist", "rb") as f:
         info = plistlib.load(f)
     original = info["CFBundleIdentifier"]
+    if app.get("altstore") and tuple(int(n) for n in re.findall(r"\d+", info["CFBundleShortVersionString"])[:2]) < (2, 46):
+        raise Stop("This version cannot bring the Slovo words along yet. Waiting for Fuad Player 2.46.")
     exts = glob.glob(path + "/PlugIns/*.appex") if app.get("extensions") else []
-    # Read the groups before anything is signed again. AltStore appends the team to them; do the same, so data stays.
-    groups = {x: [g + "." + team for g in entitlement_groups(x)] if app.get("altstore") else [] for x in [path, *exts]}
     for junk in ("_CodeSignature", "SC_Info", "Watch", "embedded.mobileprovision", "Extensions", *([] if exts else ["PlugIns"])):
         p = os.path.join(path, junk)
         shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.path.exists(p) and os.remove(p)
 
-    key = "com.apple.security.application-groups"
-    parts, expiry = [], float("inf")
+    expiry = float("inf")
     for x in [*exts, path]:
         with open(x + "/Info.plist", "rb") as f:
             old = plistlib.load(f)["CFBundleIdentifier"]
         new = bundle if x == path else old.replace(original, bundle, 1)
         if x != path and not new.startswith(bundle + "."):
             raise Stop(f"Unexpected extension id {old}.")
-        prof, ent, sha, until = make_profile(work, new, groups[x], udid, team, test)
-        parts.append((x, new, prof, ent, sha))
+        prof, ent, sha, until = make_profile(work, new, udid, team, test)
         expiry = min(expiry, until)
-    # The app and its widget must share the same container.
-    lists = [p[3][key] for p in parts if p[3].get(key)]
-    shared = [g for g in lists[0] if all(g in l for l in lists)] if lists else []
-    if lists and not shared:
-        raise Stop("The app and its widget have different App Groups at Apple: " + "; ".join(", ".join(l) for l in lists))
-    for x, new, prof, ent, sha in parts:
-        if ent.get(key):
-            ent[key] = shared
 
-        def change(p, new=new, has=bool(ent.get(key))):
+        def change(p, new=new):
             p["CFBundleIdentifier"] = new
-            if has:
-                p["ALTAppGroups"] = shared
+            if exts:
+                p["FSKeychainGroup"] = f"{team}.{SHARED}"
         edit_plist(x + "/Info.plist", change)
+        if exts:  # the app's own group stays first: that is where its existing keychain items are
+            ent["keychain-access-groups"] = [f"{team}.{new}", f"{team}.{SHARED}"]
         shutil.rmtree(x + "/_CodeSignature", ignore_errors=True)
         if prof:
             shutil.copy(prof, x + "/embedded.mobileprovision")
@@ -556,9 +518,11 @@ def test():
         for x in [path, *glob.glob(path + "/PlugIns/*.appex")]:
             with open(x + "/Info.plist", "rb") as f:
                 p = plistlib.load(f)
-            print("  ", os.path.basename(x), p["CFBundleIdentifier"], p.get("ALTAppGroups"), entitlement_groups(x))
-            assert p["CFBundleIdentifier"].startswith(bundle)
-            assert (p.get("ALTAppGroups") or []) == entitlement_groups(x)
+            ent = entitlements(x)
+            print("  ", os.path.basename(x), p["CFBundleIdentifier"], p.get("FSKeychainGroup"), ent)
+            assert p["CFBundleIdentifier"].startswith(bundle) and "com.apple.security.application-groups" not in ent
+            if app["extensions"]:
+                assert p["FSKeychainGroup"] == f"{team}.{SHARED}" == ent["keychain-access-groups"][1]
         shutil.rmtree(work)
     assert target(DEFAULT_APPS[1], {}) == (f"com.futik0007.fuadplayer.{TEAM}", TEAM)
     assert "AltStore" in str(explain("error: No Account for Team 'ABCDE12345'.", True))
