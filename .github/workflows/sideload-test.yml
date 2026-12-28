@@ -1,0 +1,15 @@
+name: Sideload script test
+on:
+  workflow_dispatch:
+  push:
+    paths: ["sideload/**", ".github/workflows/sideload-test.yml"]
+jobs:
+  test:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: TEST=1 bash sideload/itorrent.sh
+      # Script'in telefon/sertifika yoksa zarar vermeden durduğunu da gör.
+      - run: |
+          set +e; bash sideload/itorrent.sh; code=$?
+          test $code -ne 0

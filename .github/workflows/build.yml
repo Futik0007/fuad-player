@@ -7,6 +7,8 @@ on:
       - '**.md'
       - 'iphone-link/**'
       - 'mac-remote/**'
+      - 'sideload/**'
+      - '.github/workflows/sideload-test.yml'
       - '.github/workflows/mac-remote.yml'
       - '.github/workflows/build.yml'
   workflow_dispatch:
