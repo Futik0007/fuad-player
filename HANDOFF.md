@@ -250,6 +250,7 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - Xcode takımı `4PY5QY799Y` (ücretsiz). iTorrent `com.futik0007.itorrent` olarak kullanıcının telefonuna kuruldu (28 Aralık, elle betikle; süre 4 Ocak).
 - Fuad Player AltStore'un verdiği kimlikle (`com.futik0007.fuadplayer.4PY5QY799Y`, telefonda doğrulandı: aynı Apple ID, gmail = mail.ru hesabı) üstüne yazılır ki veriler kalsın.
 - **App Group yok:** ücretsiz hesapta `xcodebuild` App Group'u boş bırakıyor (profil `[]`). Bu yüzden 2.46'dan itibaren motor uygulama + widget'a ortak keychain grubu verir (`<takım>.com.futik0007.shared`, Info.plist `FSKeychainGroup`); Slovo verisi `Vault` (lingo `Shared/Core/Vault.swift`) içinde. İlk açılışta `Backup.restoreAfterMove()` Documents'taki `Slovo-yedek.json`'dan taşır. Test: lingo `vault-test.yml` (simülatör). Motor 2.46'dan eski Fuad Player'ı kurmaz.
+- **28 Aralık akşamı:** 2.46 çıktı, kurulum adımları kullanıcıya verildi; kullanıcı "4'ü de tamam" dedi (sürüm, videolar, Slovo kelimeleri, widget). Ekran görüntüsü/günlük görülmedi. AltStore artık silinebilir. Açık kalan: Wi-Fi üzerinden kendiliğinden ilk yenileme.
 - `FSKeychainGroup` varsa Fuad Player'ın güncelleme ekranı AltStore düğmesi yerine Fuad Sign'ı anlatır (2.46).
 - Yenileme: 3 gün veya az kalınca ya da yeni sürüm çıkınca. Apple hatasından sonra 6 saat bekler. Sertifika iptal etmez (ikinci hesapta Xcode yeni sertifika açabilir); şifre istemez (Xcode → Settings → Accounts).
 - Durum/günlük: `~/Library/Application Support/Fuad Sign/` (state.json, log.txt, config.json).
