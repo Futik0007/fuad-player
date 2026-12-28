@@ -1,17 +1,90 @@
-name: Sideload script test
+name: Fuad Sign (sideload)
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths: ["sideload/**", ".github/workflows/sideload-test.yml"]
+concurrency:
+  group: sideload
+  cancel-in-progress: true
 jobs:
-  test:
+  build:
     runs-on: macos-26
+    timeout-minutes: 25
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - run: TEST=1 bash sideload/itorrent.sh
-      # Script'in telefon/sertifika yoksa zarar vermeden durduğunu da gör.
-      - run: |
-          set +e; bash sideload/itorrent.sh; code=$?
-          test $code -ne 0
+      - name: Engine dry run (both apps, unsigned)
+        run: FUADSIGN_HOME="$RUNNER_TEMP/home" /usr/bin/python3 sideload/engine.py test
+      - name: Engine without a phone or account stops cleanly
+        run: |
+          export FUADSIGN_HOME="$RUNNER_TEMP/home2"
+          /usr/bin/python3 sideload/engine.py cycle
+          cat "$FUADSIGN_HOME/state.json"
+          /usr/bin/python3 -c "import json,os;s=json.load(open(os.environ['FUADSIGN_HOME']+'/state.json'));assert s['phase']=='waiting',s"
+      - name: Build the menu bar app
+        run: |
+          cd sideload
+          A="Fuad Sign.app/Contents"; mkdir -p "$A/MacOS" "$A/Resources"
+          for arch in arm64 x86_64; do swiftc -O -target $arch-apple-macos13 -o fs-$arch main.swift; done
+          lipo -create -output "$A/MacOS/Fuad Sign" fs-arm64 fs-x86_64
+          cp engine.py "$A/Resources/"
+          # Uygulama simgesi: sistem sembolünden
+          cat > icon.swift <<'S'
+          import AppKit
+          let s = 1024.0, img = NSImage(size: NSSize(width: s, height: s))
+          img.lockFocus()
+          NSGradient(starting: NSColor(red: 0.09, green: 0.12, blue: 0.25, alpha: 1), ending: NSColor(red: 0.15, green: 0.28, blue: 0.5, alpha: 1))!
+              .draw(in: NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 186, yRadius: 186), angle: 90)
+          let c = NSImage.SymbolConfiguration(pointSize: 460, weight: .medium).applying(.init(paletteColors: [.white]))
+          let y = NSImage(systemSymbolName: "checkmark.seal", accessibilityDescription: nil)!.withSymbolConfiguration(c)!
+          y.draw(in: NSRect(x: (s - y.size.width) / 2, y: (s - y.size.height) / 2, width: y.size.width, height: y.size.height))
+          img.unlockFocus()
+          try! NSBitmapImageRep(data: img.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "icon.png"))
+          S
+          swift icon.swift
+          mkdir -p AppIcon.iconset
+          for n in 16 32 128 256 512; do sips -z $n $n icon.png --out AppIcon.iconset/icon_${n}x${n}.png >/dev/null; m=$((n*2)); sips -z $m $m icon.png --out AppIcon.iconset/icon_${n}x${n}@2x.png >/dev/null; done
+          iconutil -c icns AppIcon.iconset -o "$A/Resources/AppIcon.icns"
+          cat > "$A/Info.plist" <<P
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleIdentifier</key><string>com.futik0007.fuadsign</string><key>CFBundleName</key><string>Fuad Sign</string>
+          <key>CFBundleExecutable</key><string>Fuad Sign</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleIconFile</key><string>AppIcon</string>
+          <key>CFBundleShortVersionString</key><string>1.0</string><key>CFBundleVersion</key><string>${{ github.run_number }}</string>
+          <key>LSMinimumSystemVersion</key><string>13.0</string><key>LSUIElement</key><true/>
+          </dict></plist>
+          P
+          plutil -lint "$A/Info.plist"
+          codesign --force --deep -s - "Fuad Sign.app"
+          ditto -ck --keepParent "Fuad Sign.app" FuadSign.zip
+          shasum -a 256 FuadSign.zip > FuadSign.zip.sha256
+          echo "${{ github.run_number }}" > build.txt
+          ls -lh FuadSign.zip
+      - name: Run it for a while
+        run: |
+          export FUADSIGN_HOME="$RUNNER_TEMP/home3"
+          "sideload/Fuad Sign.app/Contents/MacOS/Fuad Sign" & PID=$!
+          sleep 40; kill -0 $PID
+          cat "$FUADSIGN_HOME/log.txt" "$FUADSIGN_HOME/state.json" || true
+          test -f "$FUADSIGN_HOME/state.json"
+          screencapture -x "$RUNNER_TEMP/screen.png" || true
+          kill $PID
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screen, path: "${{ runner.temp }}/screen.png", if-no-files-found: ignore }
+      - name: Publish as "sideload" release
+        if: github.ref == 'refs/heads/main'
+        run: |
+          cd sideload
+          gh release delete sideload --yes --cleanup-tag || true
+          gh release create sideload FuadSign.zip FuadSign.zip.sha256 build.txt install.sh --title "Fuad Sign" --notes "Build ${{ github.run_number }} (${GITHUB_SHA::7}). Keeps sideloaded apps signed through Xcode's account." --latest=false
+      - name: Install from the release
+        if: github.ref == 'refs/heads/main'
+        run: |
+          curl -fsSL https://github.com/${{ github.repository }}/releases/download/sideload/install.sh | NO_OPEN=1 bash
+          ls -d "/Applications/Fuad Sign.app"; plutil -p ~/Library/LaunchAgents/com.futik0007.fuadsign.plist
