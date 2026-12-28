@@ -243,3 +243,11 @@ Kullanıcı 2.19'u test etti: önceki düzeltmelerin hepsi çalışıyor. Yeni b
 - **Tek kaynak GitHub repo** (19 Aralık 2026'dan itibaren). Devir notu bu dosya (`HANDOFF.md`, repo kökü); her sürümde burada güncelle. Mac'teki `Fuad Player` klasörüne artık **yazma** (oradaki eski HANDOFF.md kopyası güncel değil).
 - iPhone Mirroring'i sadece telefon boştayken kullan, bitince kapat. Kullanıcı bir aracı reddederse dur ve bekle.
 - Diğer proje: **Rilke German** (PWA, `Futik0007/rilke-german`, Cloudflare Pages) bitti. Başka bir sohbet de oraya push yapıyor; push'tan önce fetch + fast-forward.
+
+## 6z. Fuad Sign: AltServer'sız imzalama (28 Aralık)
+- 25 Aralık'ta Apple AltServer/SideStore girişlerini reddetmeye başladı (-20970, altstoreio/AltStore#1922). Çözüm: Xcode'un kendi hesabıyla imzalama. Kullanıcı isteği: "altserver ve altstore kapasite ve kalitesinde sistem olması otomatik".
+- `sideload/`: `engine.py` (indir, imzala, `devicectl` ile kur; boş bir "Stub" projesi derleyip Xcode'a 7 günlük profil aldırır, önbellekteki eski profili kenara koyar), `main.swift` (menü çubuğu uygulaması, yarım saatte bir ve uyanınca `cycle`), `install.sh`, `itorrent.sh` (ilk elle kurulum betiği). CI: `sideload-test.yml` → "sideload" sürümü. Build IPA bunlarda çalışmaz (paths-ignore).
+- Xcode takımı `4PY5QY799Y` (ücretsiz). iTorrent `com.futik0007.itorrent` olarak kullanıcının telefonuna kuruldu (28 Aralık, elle betikle; süre 4 Ocak).
+- Fuad Player AltStore'un verdiği kimlikle (`com.futik0007.fuadplayer.<takım>`, grup `group.com.fuad.slovo.<takım>`, `ALTAppGroups`) üstüne yazılır ki veriler kalsın. Telefondaki takım farklıysa motor dokunmaz, hata gösterir.
+- Yenileme: 3 gün veya az kalınca ya da yeni sürüm çıkınca. Apple hatasından sonra 6 saat bekler. Sertifika iptal etmez, oluşturmaz; şifre istemez (Xcode → Settings → Accounts).
+- Durum/günlük: `~/Library/Application Support/Fuad Sign/` (state.json, log.txt, config.json).
