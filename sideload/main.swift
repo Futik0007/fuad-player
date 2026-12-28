@@ -149,7 +149,9 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNot
     func left(_ a: AppState?) -> String {
         guard let d = a?.daysLeft else { return "not installed yet" }
         if d <= 0 { return "expired" }
-        return d < 1 ? "less than a day left" : "\(Int(d.rounded(.down))) day\(Int(d) == 1 ? "" : "s") left"
+        if d < 1 { return "less than a day left" }
+        let n = Int(d.rounded())   // right after a refresh it is 6.99: say 7
+        return "\(n) day\(n == 1 ? "" : "s") left"
     }
 
     func fill() {
