@@ -6,6 +6,8 @@ on:
 jobs:
   test:
     runs-on: macos-26
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - run: TEST=1 bash sideload/itorrent.sh

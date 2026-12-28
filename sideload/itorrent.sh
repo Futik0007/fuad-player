@@ -54,7 +54,8 @@ PY
 fi
 
 say "3/5 iTorrent'in son sürümü indiriliyor"
-curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" -o "$W/rel.json" || die "GitHub'a ulaşılamadı. İnterneti kontrol et."
+AUTH=(); [ -z "${GH_TOKEN:-}" ] || AUTH=(-H "Authorization: Bearer $GH_TOKEN")
+curl -fsSL ${AUTH[@]+"${AUTH[@]}"} "https://api.github.com/repos/$REPO/releases/latest" -o "$W/rel.json" || die "GitHub'a ulaşılamadı. İnterneti kontrol et."
 IFS=$'\t' read -r TAG URL DIGEST < <(/usr/bin/python3 - "$W/rel.json" <<'PY'
 import json, sys
 r = json.load(open(sys.argv[1]))
