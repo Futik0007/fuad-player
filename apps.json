@@ -1,0 +1,40 @@
+{
+  "name": "Fuad",
+  "identifier": "com.futik0007.source",
+  "subtitle": "Fuad Player",
+  "iconURL": "https://raw.githubusercontent.com/Futik0007/fuad-player/main/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+  "tintColor": "#3D7A86",
+  "apps": [
+    {
+      "name": "Fuad Player",
+      "bundleIdentifier": "com.futik0007.fuadplayer",
+      "developerName": "Fuad",
+      "subtitle": "Video player with AirPlay, subtitles and Slovo",
+      "localizedDescription": "Fuad's own video player (KSPlayer + FFmpeg), with the Slovo vocabulary tab and widget.",
+      "iconURL": "https://raw.githubusercontent.com/Futik0007/fuad-player/main/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+      "tintColor": "#3D7A86",
+      "category": "photo-video",
+      "versions": [
+        {
+          "version": "2.46",
+          "buildVersion": "60",
+          "date": "2026-12-28T17:55:46+00:00",
+          "localizedDescription": "Build 60 (82a4a1c)",
+          "downloadURL": "https://github.com/Futik0007/fuad-player/releases/download/latest/FuadPlayer.ipa",
+          "size": 20194163,
+          "minOSVersion": "26.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [
+          "com.apple.security.application-groups"
+        ],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "Fuad Player sends videos to AirPlay TVs over your Wi-Fi and finds your Mac so the volume buttons and swipes can control it during AirPlay.",
+          "NSPhotoLibraryAddUsageDescription": "Fuad Player saves video screenshots to your photo library."
+        }
+      }
+    }
+  ],
+  "news": []
+}
