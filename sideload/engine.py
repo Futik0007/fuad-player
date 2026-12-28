@@ -268,7 +268,9 @@ def explain(text, second=False):
 
 def make_profile(work, bundle, groups, udid, team, test=False):
     """Builds an empty app with this bundle id so that Xcode fetches a fresh 7-day profile.
-    → (profile path, entitlements path, certificate sha1, expiry)"""
+    `groups` are the App Groups we would like; what counts is what Apple has on file for this App ID (AltStore put its own
+    names there, and the installed app keeps its data under them).
+    → (profile path, entitlements dict, certificate sha1, expiry)"""
     d = os.path.join(work, "stub-" + bundle)
     proj = os.path.join(d, "Stub.xcodeproj")
     os.makedirs(os.path.join(proj, "xcshareddata/xcschemes"))
@@ -276,10 +278,11 @@ def make_profile(work, bundle, groups, udid, team, test=False):
                        (d + "/Stub.swift", 'import SwiftUI\n@main struct StubApp: App { var body: some Scene { WindowGroup { Text("") } } }\n')):
         with open(path, "w") as f:
             f.write(text)
-    with open(d + "/Stub.entitlements", "wb") as f:
-        plistlib.dump({"com.apple.security.application-groups": groups} if groups else {}, f)
+    GROUPS = "com.apple.security.application-groups"
 
-    def build(*opts):
+    def build(*opts, want=()):
+        with open(d + "/Stub.entitlements", "wb") as f:
+            plistlib.dump({GROUPS: list(want)} if want else {}, f)
         shutil.rmtree(d + "/dd", ignore_errors=True)
         return run("xcodebuild", "-project", proj, "-scheme", "Stub", "-configuration", "Release", "-derivedDataPath", d + "/dd",
                    f"PRODUCT_BUNDLE_IDENTIFIER={bundle}", *opts, "build", check=False)
@@ -289,10 +292,7 @@ def make_profile(work, bundle, groups, udid, team, test=False):
         r = build("-destination", "generic/platform=iOS", "CODE_SIGNING_ALLOWED=NO")
         if r.returncode or not os.path.isdir(stub):
             raise explain(r.stdout)
-        ent = os.path.join(d, "ent.plist")
-        with open(ent, "wb") as f:
-            plistlib.dump({"get-task-allow": True, **({"com.apple.security.application-groups": groups} if groups else {})}, f)
-        return None, ent, "-", time.time() + 7 * 86400
+        return None, {"get-task-allow": True, **({GROUPS: groups} if groups else {})}, "-", time.time() + 7 * 86400
 
     # Xcode reuses a cached profile until it runs out; put ours aside so that it asks Apple for a new one.
     aside = os.path.join(d, "aside")
@@ -302,20 +302,46 @@ def make_profile(work, bundle, groups, udid, team, test=False):
         shutil.move(src, dst)
     sign = ("-allowProvisioningUpdates", f"DEVELOPMENT_TEAM={team}")
     prof = stub + "/embedded.mobileprovision"
-    # The plain way also works with a locked phone on Wi-Fi; naming the phone registers it with the account.
-    r = build("-destination", "generic/platform=iOS", *sign)
-    ok = r.returncode == 0 and os.path.exists(prof) and udid in read_profile(prof).get("ProvisionedDevices", [])
-    if not ok and explain(r.stdout, team != TEAM).kind == "other":
-        r = build("-destination", f"id={udid}", "-destination-timeout", "90", "-allowProvisioningDeviceRegistration", *sign)
-        ok = r.returncode == 0 and os.path.exists(prof)
+
+    def fetch_profile(want):
+        # The plain way also works with a locked phone on Wi-Fi; naming the phone registers it with the account.
+        r = build("-destination", "generic/platform=iOS", *sign, want=want)
+        ok = r.returncode == 0 and os.path.exists(prof) and udid in read_profile(prof).get("ProvisionedDevices", [])
+        if not ok and explain(r.stdout, team != TEAM).kind == "other":
+            log(bundle, "plain build:", str(explain(r.stdout))[:300] if r.returncode else "iPhone not in the profile")
+            r = build("-destination", f"id={udid}", "-destination-timeout", "90", "-allowProvisioningDeviceRegistration", *sign, want=want)
+            ok = r.returncode == 0 and os.path.exists(prof)
+        return ok, r
+
+    ok, r = fetch_profile(())
+    if ok and groups:
+        have = read_profile(prof).get("Entitlements", {})
+        on_file = have.get(GROUPS) or []
+        log(bundle, "App Groups on file:", on_file, "wanted:", groups)
+        if on_file and have.get("application-identifier") == f"{team}.{bundle}":
+            groups = groups if set(groups) <= set(on_file) else on_file
+        else:  # not set up yet: let Xcode register the group
+            for p in cached_profiles(bundle, team):
+                os.remove(p)
+            ok, r = fetch_profile(groups)
+            if not ok and "application-groups" in r.stdout:
+                time.sleep(20)  # Apple sometimes needs a moment after a group is created
+                ok, r = fetch_profile(groups)
+            if not ok and "application-groups" in r.stdout:
+                got = read_profile(p[0]).get("Entitlements", {}).get(GROUPS) if (p := cached_profiles(bundle, team)) else None
+                log(r.stdout[-3000:])
+                raise Stop(f"App Group problem. Apple has {on_file} then {got}, wanted {groups}, for …{bundle[-24:]}")
     if not ok:
         for src, dst in moved:
             if not os.path.exists(src):
                 shutil.move(dst, src)
         log(r.stdout[-3000:])
         raise explain(r.stdout, team != TEAM)
-    ent = os.path.join(d, "ent.plist")
-    run("codesign", "-d", "--entitlements", ent, "--xml", stub)
+    run("codesign", "-d", "--entitlements", d + "/ent.plist", "--xml", stub)
+    with open(d + "/ent.plist", "rb") as f:
+        ent = plistlib.load(f)
+    if groups:
+        ent[GROUPS] = list(groups)
     run("codesign", "-d", "--extract-certificates=" + d + "/cert", stub)
     with open(d + "/cert0", "rb") as f:
         sha = hashlib.sha1(f.read()).hexdigest().upper()
@@ -373,26 +399,39 @@ def prepare(app, ipa, bundle, udid, work, team, test=False):
         p = os.path.join(path, junk)
         shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.path.exists(p) and os.remove(p)
 
-    expiry = float("inf")
+    key = "com.apple.security.application-groups"
+    parts, expiry = [], float("inf")
     for x in [*exts, path]:
         with open(x + "/Info.plist", "rb") as f:
             old = plistlib.load(f)["CFBundleIdentifier"]
         new = bundle if x == path else old.replace(original, bundle, 1)
         if x != path and not new.startswith(bundle + "."):
             raise Stop(f"Unexpected extension id {old}.")
-
-        def change(p, new=new, x=x):
-            p["CFBundleIdentifier"] = new
-            if groups[x]:
-                p["ALTAppGroups"] = groups[x]
-        edit_plist(x + "/Info.plist", change)
         prof, ent, sha, until = make_profile(work, new, groups[x], udid, team, test)
+        parts.append((x, new, prof, ent, sha))
         expiry = min(expiry, until)
+    # The app and its widget must share the same container.
+    lists = [p[3][key] for p in parts if p[3].get(key)]
+    shared = [g for g in lists[0] if all(g in l for l in lists)] if lists else []
+    if lists and not shared:
+        raise Stop("The app and its widget have different App Groups at Apple: " + "; ".join(", ".join(l) for l in lists))
+    for x, new, prof, ent, sha in parts:
+        if ent.get(key):
+            ent[key] = shared
+
+        def change(p, new=new, has=bool(ent.get(key))):
+            p["CFBundleIdentifier"] = new
+            if has:
+                p["ALTAppGroups"] = shared
+        edit_plist(x + "/Info.plist", change)
         shutil.rmtree(x + "/_CodeSignature", ignore_errors=True)
         if prof:
             shutil.copy(prof, x + "/embedded.mobileprovision")
+        entfile = os.path.join(work, "ent-" + new + ".plist")
+        with open(entfile, "wb") as f:
+            plistlib.dump(ent, f)
         sign_nested(sha, x)
-        sign_code(sha, x, ent)
+        sign_code(sha, x, entfile)
     r = run("codesign", "--verify", "--deep", "--strict", path, check=False)
     if r.returncode:
         raise Stop("The signature check failed: " + r.stdout.strip()[-300:])
@@ -414,6 +453,7 @@ def refresh(app, rel, dev, on_phone):
     status("working", f"Downloading {app['name']}…")
     ipa = download(app, rel)
     bundle, team = target(app, on_phone)
+    log(app["name"], "on the iPhone:", [b for b in on_phone if b.startswith(app["bundle"])] or "none", "→", bundle)
     if team == TEAM and not certificate(team):
         raise Stop("No valid Apple Development certificate on this Mac. Sign in again: Xcode → Settings → Accounts.", "signin")
     work = tempfile.mkdtemp(prefix="fuadsign.")
